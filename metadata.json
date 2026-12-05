@@ -1,0 +1,6 @@
+{
+  "name": "Student Application CRM",
+  "description": "AI-powered international student admissions CRM with parallel multi-document scanning, Scholaro duration resolution, encrypted portal credentials, and Phase-2 autofill API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

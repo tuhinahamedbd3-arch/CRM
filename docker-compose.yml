@@ -1,0 +1,45 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: student_crm_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: crm_user
+      POSTGRES_PASSWORD: crm_dev_password
+      POSTGRES_DB: student_crm
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: student_crm_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  app:
+    build: .
+    container_name: student_crm_app
+    depends_on:
+      - postgres
+      - redis
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      SQL_HOST: postgres
+      SQL_USER: crm_user
+      SQL_PASSWORD: crm_dev_password
+      SQL_DB_NAME: student_crm
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-dev-local-encryption-key-change-in-prod}
+      STORAGE_DRIVER: local
+    volumes:
+      - crm_uploads:/app/.crm-storage
+
+volumes:
+  pgdata:
+  crm_uploads:

@@ -1,0 +1,190 @@
+import { eq } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import { crmSettings } from '../db/schema.ts';
+import {
+  DEFAULT_CRM_CONTROL_CONFIG,
+  DEFAULT_REFEREE_PROFILE,
+  type CrmControlConfig,
+  type OfflineRuleConfigItem,
+} from '../types/crm.ts';
+
+const GLOBAL_CONFIG_KEY = 'global_config';
+
+let cachedConfig: CrmControlConfig = cloneDefaultConfig();
+
+function cloneDefaultConfig(): CrmControlConfig {
+  return {
+    agencyName: DEFAULT_CRM_CONTROL_CONFIG.agencyName,
+    agencySubtitle: DEFAULT_CRM_CONTROL_CONFIG.agencySubtitle,
+    referee: { ...DEFAULT_REFEREE_PROFILE },
+    aiEngine: { ...DEFAULT_CRM_CONTROL_CONFIG.aiEngine },
+    compliance: { ...DEFAULT_CRM_CONTROL_CONFIG.compliance },
+    offlineFormRules: DEFAULT_CRM_CONTROL_CONFIG.offlineFormRules.map((r) => ({ ...r })),
+  };
+}
+
+export function mergeControlConfig(partial: Partial<CrmControlConfig> | null | undefined): CrmControlConfig {
+  const base = cloneDefaultConfig();
+  if (!partial || typeof partial !== 'object') return base;
+
+  const agencyName =
+    typeof partial.agencyName === 'string' && partial.agencyName.trim()
+      ? partial.agencyName.trim()
+      : base.agencyName;
+  const agencySubtitle =
+    typeof partial.agencySubtitle === 'string' && partial.agencySubtitle.trim()
+      ? partial.agencySubtitle.trim()
+      : base.agencySubtitle;
+
+  const ref: Partial<CrmControlConfig['referee']> =
+    partial.referee && typeof partial.referee === 'object' ? partial.referee : {};
+  const referee = {
+    name: typeof ref.name === 'string' && ref.name.trim() ? ref.name.trim() : base.referee.name,
+    institution:
+      typeof ref.institution === 'string' && ref.institution.trim()
+        ? ref.institution.trim()
+        : base.referee.institution,
+    title: typeof ref.title === 'string' && ref.title.trim() ? ref.title.trim() : base.referee.title,
+    phone: typeof ref.phone === 'string' && ref.phone.trim() ? ref.phone.trim() : base.referee.phone,
+    email: typeof ref.email === 'string' && ref.email.trim() ? ref.email.trim() : base.referee.email,
+    address:
+      typeof ref.address === 'string' && ref.address.trim() ? ref.address.trim() : base.referee.address,
+  };
+
+  const ai: Partial<CrmControlConfig['aiEngine']> =
+    partial.aiEngine && typeof partial.aiEngine === 'object' ? partial.aiEngine : {};
+  const aiEngine = {
+    provider: ai.provider === 'openai' ? ('openai' as const) : ('gemini' as const),
+    primaryModel:
+      typeof ai.primaryModel === 'string' && ai.primaryModel.trim()
+        ? ai.primaryModel.trim()
+        : base.aiEngine.primaryModel,
+    fallbackModel:
+      typeof ai.fallbackModel === 'string' && ai.fallbackModel.trim()
+        ? ai.fallbackModel.trim()
+        : base.aiEngine.fallbackModel,
+    maxConcurrency:
+      typeof ai.maxConcurrency === 'number' && Number.isFinite(ai.maxConcurrency)
+        ? Math.min(12, Math.max(1, Math.round(ai.maxConcurrency)))
+        : base.aiEngine.maxConcurrency,
+    fastLiteClassification:
+      typeof ai.fastLiteClassification === 'boolean'
+        ? ai.fastLiteClassification
+        : base.aiEngine.fastLiteClassification,
+    autoPhotoWhiteBg:
+      typeof ai.autoPhotoWhiteBg === 'boolean'
+        ? ai.autoPhotoWhiteBg
+        : base.aiEngine.autoPhotoWhiteBg,
+  };
+
+  const comp: Partial<CrmControlConfig['compliance']> =
+    partial.compliance && typeof partial.compliance === 'object' ? partial.compliance : {};
+  const clampMonths = (val: unknown, min: number, max: number, def: number) =>
+    typeof val === 'number' && Number.isFinite(val) ? Math.min(max, Math.max(min, Math.round(val))) : def;
+  const compliance = {
+    medicalAlertMonths: clampMonths(comp.medicalAlertMonths, 1, 24, base.compliance.medicalAlertMonths),
+    nonCriminalAlertMonths: clampMonths(
+      comp.nonCriminalAlertMonths,
+      1,
+      24,
+      base.compliance.nonCriminalAlertMonths
+    ),
+    defaultMedicalValidityMonths: clampMonths(
+      comp.defaultMedicalValidityMonths,
+      1,
+      36,
+      base.compliance.defaultMedicalValidityMonths
+    ),
+    defaultNonCriminalValidityMonths: clampMonths(
+      comp.defaultNonCriminalValidityMonths,
+      1,
+      36,
+      base.compliance.defaultNonCriminalValidityMonths
+    ),
+  };
+
+  let offlineFormRules: OfflineRuleConfigItem[] = base.offlineFormRules;
+  if (Array.isArray(partial.offlineFormRules) && partial.offlineFormRules.length > 0) {
+    const cleaned = partial.offlineFormRules
+      .filter((r): r is OfflineRuleConfigItem => Boolean(r && typeof r === 'object' && r.id && r.title))
+      .map((r) => ({
+        id: String(r.id).trim().slice(0, 80),
+        title: String(r.title).trim().slice(0, 140),
+        summary: String(r.summary || '').trim().slice(0, 500),
+        enabled: r.enabled !== false,
+        customPromptRule:
+          typeof r.customPromptRule === 'string' && r.customPromptRule.trim()
+            ? r.customPromptRule.trim().slice(0, 600)
+            : undefined,
+        isBuiltIn: Boolean(r.isBuiltIn),
+      }));
+    if (cleaned.length > 0) {
+      offlineFormRules = cleaned;
+    }
+  }
+
+  return {
+    agencyName,
+    agencySubtitle,
+    referee,
+    aiEngine,
+    compliance,
+    offlineFormRules,
+  };
+}
+
+export function getRuntimeCrmConfig(): CrmControlConfig {
+  return cachedConfig;
+}
+
+export function setRuntimeCrmConfig(next: Partial<CrmControlConfig>): CrmControlConfig {
+  cachedConfig = mergeControlConfig(next);
+  return cachedConfig;
+}
+
+export async function loadCrmConfigFromDb(): Promise<CrmControlConfig> {
+  try {
+    const rows = await db
+      .select()
+      .from(crmSettings)
+      .where(eq(crmSettings.key, GLOBAL_CONFIG_KEY))
+      .limit(1);
+    if (rows[0]?.valueJson && typeof rows[0].valueJson === 'object') {
+      cachedConfig = mergeControlConfig(rows[0].valueJson as Partial<CrmControlConfig>);
+      return cachedConfig;
+    }
+  } catch {
+    // Fallback cleanly when DB isn't migrated yet or in offline unit test environments
+  }
+  return cachedConfig;
+}
+
+export async function saveCrmConfigToDb(
+  next: Partial<CrmControlConfig>,
+  updatedByUid: string
+): Promise<CrmControlConfig> {
+  const merged = mergeControlConfig(next);
+  await db
+    .insert(crmSettings)
+    .values({
+      key: GLOBAL_CONFIG_KEY,
+      valueJson: merged,
+      updatedByUid,
+      updatedAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: crmSettings.key,
+      set: {
+        valueJson: merged,
+        updatedByUid,
+        updatedAt: new Date(),
+      },
+    });
+  cachedConfig = merged;
+  return merged;
+}
+
+export async function resetCrmConfigInDb(updatedByUid: string): Promise<CrmControlConfig> {
+  const fresh = cloneDefaultConfig();
+  return saveCrmConfigToDb(fresh, updatedByUid);
+}
