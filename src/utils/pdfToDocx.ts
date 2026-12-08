@@ -162,3 +162,29 @@ export async function convertFilledBundleBlobToWord(
     : `${suggestedFileName}.docx`;
   return { blob: docxBlob, fileName: outName };
 }
+
+export async function renderPdfBytesToPreviewImages(
+  pdfData: ArrayBuffer | Uint8Array
+): Promise<string[]> {
+  const bytes = pdfData instanceof Uint8Array ? pdfData : new Uint8Array(pdfData);
+  const doc = await pdfjsLib.getDocument({ data: bytes }).promise;
+  const pages: string[] = [];
+
+  for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
+    const page = await doc.getPage(pageNum);
+    const vp = page.getViewport({ scale: 1.75 });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(vp.width);
+    canvas.height = Math.round(vp.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) continue;
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+    pages.push(canvas.toDataURL('image/png'));
+  }
+
+  return pages;
+}
+

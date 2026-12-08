@@ -269,6 +269,9 @@ class ScanQueueManager {
         documentValidityAlerts: engineResult.documentValidityAlerts,
         englishProficiency: engineResult.englishProficiency,
         cscaScoreReport: engineResult.cscaScoreReport,
+        studentInChina: engineResult.studentInChina,
+        chineseStudyCertificate: engineResult.chineseStudyCertificate,
+        chineseVisa: engineResult.chineseVisa,
         scholaroInfo: engineResult.scholaroInfo,
         portfolioProfile: engineResult.portfolioProfile,
       };

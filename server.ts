@@ -53,7 +53,25 @@ import {
   normalizeFlexibleCompletionDate,
 } from './src/server/educationDuration.ts';
 import { generateAutofillExtensionZip } from './src/server/extensionBuilder.ts';
+import {
+  deriveCountryCode,
+  deriveUniversityShortCode,
+  mapPortalFieldsWithAI,
+  type ExtensionPortalFieldInput,
+} from './src/server/extensionFieldMapper.ts';
 import { normalizePhoneValue } from './src/server/fieldResolutionEngine.ts';
+import {
+  analyzeFilesForGuetRename,
+  buildGuetRenamedZipBuffer,
+  type GuetAnalyzeInputFile,
+} from './src/server/guetFileRenameEngine.ts';
+import {
+  VALID_GUET_SLOT_KEYS,
+  buildGuetRenamedFilename,
+  sanitizePassportForFilename,
+  toUtf8ContentDisposition,
+  type GuetSlotAssignment,
+} from './src/utils/guetFileRename.ts';
 import {
   createMultimodalExtractor,
   type DocumentInputPayload,
@@ -87,9 +105,11 @@ import {
   saveCrmConfigToDb,
 } from './src/server/runtimeConfig.ts';
 import type { CrmControlConfig, OfflineFormSlot } from './src/types/crm.ts';
-import { fileStorage } from './src/server/storage.ts';
+import { fileStorage, guetTempStorage } from './src/server/storage.ts';
 import {
   extractEmailFromTextFilename,
+  isChineseStudyCertificateFilename,
+  isChineseVisaFilename,
   isCscaScoreFilename,
   isEnglishProficiencyFilename,
   isMedicalFilename,
@@ -100,6 +120,8 @@ import {
 import {
   evaluateDocumentValidity,
   getTodayIsoDate,
+  normalizeChineseStudyCertificateRecord,
+  normalizeChineseVisaRecord,
   normalizeCscaScoreReportRecord,
   normalizeEnglishProficiencyRecord,
 } from './src/utils/docValidity.ts';
@@ -107,6 +129,8 @@ import {
   DEFAULT_REFEREE_PROFILE,
   SELECTABLE_DOCUMENT_TYPES,
   type ApplicationStatus,
+  type ChineseStudyCertificateRecord,
+  type ChineseVisaRecord,
   type ComplianceDocKind,
   type CscaScoreReportRecord,
   type DocumentType,
@@ -118,6 +142,7 @@ import {
   type PortfolioExtendedProfile,
   type RefereeProfile,
   type ResolvedFieldsMap,
+  type StudentInChinaStatus,
 } from './src/types/crm.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -208,6 +233,14 @@ const excelUpload = multer({
   limits: {
     fileSize: 10 * 1024 * 1024, // 10 MB spreadsheet max
     files: 1,
+  },
+});
+
+const guetUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 40 * 1024 * 1024, // Supports PDF/images or student ZIP bundles
+    files: 35,
   },
 });
 
@@ -366,6 +399,38 @@ const CscaScoreReportSchema = z.object({
   sourceFileName: z.string().max(260).optional().default(''),
 });
 
+const StudentInChinaSchema = z.enum(['yes', 'no', '']);
+
+const ChineseStudyCertificateSchema = z.object({
+  detected: z.boolean().default(true),
+  universityName: z.string().max(260).optional().default(''),
+  major: z.string().max(240).optional().default(''),
+  studyDuration: z.string().max(120).optional().default(''),
+  degreeLevel: z.string().max(80).optional().default(''),
+  enrollmentDate: z.string().max(40).optional().default(''),
+  expectedGraduationDate: z.string().max(40).optional().default(''),
+  studentId: z.string().max(100).optional().default(''),
+  certificateNumber: z.string().max(120).optional().default(''),
+  issueDate: z.string().max(40).optional().default(''),
+  notes: z.string().max(500).optional().default(''),
+  sourceFileName: z.string().max(260).optional().default(''),
+});
+
+const ChineseVisaSchema = z.object({
+  detected: z.boolean().default(true),
+  visaType: z.string().max(100).optional().default(''),
+  visaNumber: z.string().max(120).optional().default(''),
+  issueDate: z.string().max(40).optional().default(''),
+  expiryDate: z.string().max(40).optional().default(''),
+  entries: z.string().max(60).optional().default(''),
+  durationOfStay: z.string().max(80).optional().default(''),
+  issuingAuthority: z.string().max(200).optional().default(''),
+  issuingPlace: z.string().max(160).optional().default(''),
+  passportNumber: z.string().max(100).optional().default(''),
+  notes: z.string().max(500).optional().default(''),
+  sourceFileName: z.string().max(260).optional().default(''),
+});
+
 const PortfolioExtendedSchema = z.object({
   gender: z.string().max(40).optional().default(''),
   religion: z.string().max(80).optional().default(''),
@@ -385,6 +450,9 @@ const PortfolioExtendedSchema = z.object({
   documentValidity: z.array(DocumentValiditySchema).optional(),
   englishProficiency: EnglishProficiencySchema.optional(),
   cscaScoreReport: CscaScoreReportSchema.optional(),
+  studentInChina: StudentInChinaSchema.optional(),
+  chineseStudyCertificate: ChineseStudyCertificateSchema.optional(),
+  chineseVisa: ChineseVisaSchema.optional(),
   photoStorageKey: z.string().max(400).optional(),
 });
 
@@ -452,6 +520,9 @@ const UpdateStudentSchema = z.object({
   documentValidity: z.array(DocumentValiditySchema).optional(),
   englishProficiency: EnglishProficiencySchema.nullable().optional(),
   cscaScoreReport: CscaScoreReportSchema.nullable().optional(),
+  studentInChina: StudentInChinaSchema.optional(),
+  chineseStudyCertificate: ChineseStudyCertificateSchema.nullable().optional(),
+  chineseVisa: ChineseVisaSchema.nullable().optional(),
   photoStorageKey: z.string().max(400).optional(),
 });
 
@@ -738,6 +809,9 @@ function buildPortfolioProfileFromStudent(
         email: resolvedFamilyEmail,
         address: resolvedFamilyAddress,
       },
+      ...stored.familyMembers.slice(2).filter(
+        (m) => !/^(?:FATHER|MOTHER)$/i.test((m.relation || '').trim())
+      ),
     ];
   } else {
     familyMembers = [defaultFather, defaultMother];
@@ -860,6 +934,41 @@ function buildPortfolioProfileFromStudent(
       ) ?? undefined
     : undefined;
 
+  const chineseStudyCertificate = stored.chineseStudyCertificate
+    ? normalizeChineseStudyCertificateRecord(
+        stored.chineseStudyCertificate as unknown as Record<string, unknown>,
+        stored.chineseStudyCertificate.sourceFileName
+      ) ?? undefined
+    : undefined;
+
+  const chineseVisa = stored.chineseVisa
+    ? normalizeChineseVisaRecord(
+        stored.chineseVisa as unknown as Record<string, unknown>,
+        stored.chineseVisa.sourceFileName
+      ) ?? undefined
+    : undefined;
+
+  const studentInChina: StudentInChinaStatus =
+    stored.studentInChina === 'yes' || stored.studentInChina === 'no'
+      ? stored.studentInChina
+      : chineseStudyCertificate || chineseVisa
+      ? 'yes'
+      : 'no';
+
+  const storedWork = Array.isArray(stored.workExperience)
+    ? stored.workExperience.filter(
+        (w) =>
+          w &&
+          Boolean(
+            w.duration?.trim() ||
+              w.company?.trim() ||
+              w.workEngaged?.trim() ||
+              w.position?.trim() ||
+              w.achievements?.trim()
+          )
+      )
+    : [];
+
   return {
     gender: stored.gender || '',
     religion: stored.religion || '',
@@ -874,11 +983,15 @@ function buildPortfolioProfileFromStudent(
     addressZip: stored.addressZip || (fallbackAddr?.zip || ''),
     educationHistory: [seniorRowWithDiploma, juniorRowWithDiploma],
     familyMembers,
+    ...(storedWork.length > 0 ? { workExperience: storedWork } : {}),
     referee,
     financialSupport,
     ...(documentValidity && documentValidity.length > 0 ? { documentValidity } : {}),
     ...(englishProficiency ? { englishProficiency } : {}),
     ...(cscaScoreReport ? { cscaScoreReport } : {}),
+    studentInChina,
+    ...(chineseStudyCertificate ? { chineseStudyCertificate } : {}),
+    ...(chineseVisa ? { chineseVisa } : {}),
     photoStorageKey: stored.photoStorageKey || '',
   };
 }
@@ -959,6 +1072,7 @@ export async function createAppServer() {
       }
       return cb(null, true);
     },
+    credentials: true,
     methods: ['GET', 'POST', 'OPTIONS'],
     allowedHeaders: ['Authorization', 'Content-Type'],
   });
@@ -968,16 +1082,17 @@ export async function createAppServer() {
     res.json({ user: req.staffUser });
   });
 
-  // Mint short-lived Phase-2 Chrome extension autofill token
+  // Mint Phase-2 Chrome extension autofill & UniApply sync token
   app.post('/api/auth/extension-token', requireAuth, (req, res) => {
     const user = req.staffUser!;
+    const ttlSeconds = 7 * 24 * 3600;
     const token = signExtensionToken(
       { uid: user.uid, email: user.email, role: user.role },
-      900
+      ttlSeconds
     );
     res.json({
       token,
-      expiresInSeconds: 900,
+      expiresInSeconds: ttlSeconds,
       usageHeader: `Authorization: Bearer ${token}`,
     });
   });
@@ -1808,6 +1923,9 @@ export async function createAppServer() {
         documentValidity: profileExt.documentValidity || [],
         englishProficiency: profileExt.englishProficiency,
         cscaScoreReport: profileExt.cscaScoreReport,
+        studentInChina: profileExt.studentInChina || 'no',
+        chineseStudyCertificate: profileExt.chineseStudyCertificate,
+        chineseVisa: profileExt.chineseVisa,
         photoStorageKey: (() => {
           const picked = pickBestStudentPhotoDoc(docs, profileExt.photoStorageKey);
           return picked ? picked.storageKey : '';
@@ -1995,6 +2113,33 @@ export async function createAppServer() {
           ) ?? undefined
         : currentExt.cscaScoreReport;
 
+    const nextChineseStudyCertificate: ChineseStudyCertificateRecord | undefined =
+      d.chineseStudyCertificate === null
+        ? undefined
+        : d.chineseStudyCertificate !== undefined
+        ? normalizeChineseStudyCertificateRecord(
+            d.chineseStudyCertificate as unknown as Record<string, unknown>,
+            d.chineseStudyCertificate.sourceFileName
+          ) ?? undefined
+        : currentExt.chineseStudyCertificate;
+
+    const nextChineseVisa: ChineseVisaRecord | undefined =
+      d.chineseVisa === null
+        ? undefined
+        : d.chineseVisa !== undefined
+        ? normalizeChineseVisaRecord(
+            d.chineseVisa as unknown as Record<string, unknown>,
+            d.chineseVisa.sourceFileName
+          ) ?? undefined
+        : currentExt.chineseVisa;
+
+    const nextStudentInChina: StudentInChinaStatus =
+      d.studentInChina !== undefined
+        ? d.studentInChina
+        : nextChineseStudyCertificate || nextChineseVisa
+        ? 'yes'
+        : currentExt.studentInChina || 'no';
+
     const nextExtProfile: PortfolioExtendedProfile = {
       gender: d.gender ?? currentExt.gender,
       religion: d.religion ?? currentExt.religion,
@@ -2016,6 +2161,11 @@ export async function createAppServer() {
         : {}),
       ...(nextEnglishProficiency ? { englishProficiency: nextEnglishProficiency } : {}),
       ...(nextCscaScoreReport ? { cscaScoreReport: nextCscaScoreReport } : {}),
+      studentInChina: nextStudentInChina,
+      ...(nextChineseStudyCertificate
+        ? { chineseStudyCertificate: nextChineseStudyCertificate }
+        : {}),
+      ...(nextChineseVisa ? { chineseVisa: nextChineseVisa } : {}),
       photoStorageKey: d.photoStorageKey ?? currentExt.photoStorageKey ?? '',
     };
 
@@ -2324,7 +2474,9 @@ export async function createAppServer() {
         isMedicalFilename(d.fileName) ||
         isNonCriminalFilename(d.fileName) ||
         isEnglishProficiencyFilename(d.fileName) ||
-        isCscaScoreFilename(d.fileName)
+        isCscaScoreFilename(d.fileName) ||
+        isChineseStudyCertificateFilename(d.fileName) ||
+        isChineseVisaFilename(d.fileName)
     );
 
     const upperTrim = (val: unknown): string =>
@@ -2671,6 +2823,10 @@ export async function createAppServer() {
       currentExt.englishProficiency;
     let syncedCscaScoreReport: CscaScoreReportRecord | undefined =
       currentExt.cscaScoreReport;
+    let syncedChineseStudyCertificate: ChineseStudyCertificateRecord | undefined =
+      currentExt.chineseStudyCertificate;
+    let syncedChineseVisa: ChineseVisaRecord | undefined =
+      currentExt.chineseVisa;
 
     for (const item of validExtractions) {
       const raw = item.raw;
@@ -2687,6 +2843,14 @@ export async function createAppServer() {
         rawCategory === 'csca_score_report' ||
         isCscaScoreFilename(item.doc.fileName) ||
         Boolean(raw.cscaScoreReport && typeof raw.cscaScoreReport === 'object');
+      const isChineseStudy =
+        rawCategory === 'chinese_study_certificate' ||
+        isChineseStudyCertificateFilename(item.doc.fileName) ||
+        Boolean(raw.chineseStudyCertificate && typeof raw.chineseStudyCertificate === 'object');
+      const isChineseVisa =
+        rawCategory === 'chinese_visa' ||
+        isChineseVisaFilename(item.doc.fileName) ||
+        Boolean(raw.chineseVisa && typeof raw.chineseVisa === 'object');
 
       const issueIso =
         normalizeIsoDate(raw.issueDate as string | undefined) ||
@@ -2753,11 +2917,49 @@ export async function createAppServer() {
           updatedFieldsCount++;
         }
       }
+
+      if (isChineseStudy) {
+        const parsedStudy = normalizeChineseStudyCertificateRecord(raw, item.doc.fileName);
+        if (
+          parsedStudy &&
+          (!syncedChineseStudyCertificate ||
+            (!syncedChineseStudyCertificate.universityName && Boolean(parsedStudy.universityName)))
+        ) {
+          parsedStudy.enrollmentDate =
+            normalizeIsoDate(parsedStudy.enrollmentDate) || parsedStudy.enrollmentDate;
+          parsedStudy.expectedGraduationDate =
+            normalizeIsoDate(parsedStudy.expectedGraduationDate) ||
+            parsedStudy.expectedGraduationDate;
+          parsedStudy.issueDate =
+            normalizeIsoDate(parsedStudy.issueDate) || parsedStudy.issueDate || issueIso;
+          syncedChineseStudyCertificate = parsedStudy;
+          updatedFieldsCount++;
+        }
+      }
+
+      if (isChineseVisa) {
+        const parsedVisa = normalizeChineseVisaRecord(raw, item.doc.fileName);
+        if (
+          parsedVisa &&
+          (!syncedChineseVisa || (!syncedChineseVisa.visaNumber && Boolean(parsedVisa.visaNumber)))
+        ) {
+          parsedVisa.issueDate =
+            normalizeIsoDate(parsedVisa.issueDate) || parsedVisa.issueDate || issueIso;
+          parsedVisa.expiryDate =
+            normalizeIsoDate(parsedVisa.expiryDate) || parsedVisa.expiryDate || expiryIso;
+          syncedChineseVisa = parsedVisa;
+          updatedFieldsCount++;
+        }
+      }
     }
 
     const mergedDocumentValidity = Array.from(syncedValidityByKind.values()).sort((a, b) =>
       a.docKind.localeCompare(b.docKind)
     );
+    const syncedStudentInChina: StudentInChinaStatus =
+      syncedChineseStudyCertificate || syncedChineseVisa
+        ? 'yes'
+        : currentExt.studentInChina || 'no';
 
     const existingFin = currentExt.financialSupport;
     const nextProfileExt: PortfolioExtendedProfile = {
@@ -2789,6 +2991,11 @@ export async function createAppServer() {
         : {}),
       ...(syncedEnglishProficiency ? { englishProficiency: syncedEnglishProficiency } : {}),
       ...(syncedCscaScoreReport ? { cscaScoreReport: syncedCscaScoreReport } : {}),
+      studentInChina: syncedStudentInChina,
+      ...(syncedChineseStudyCertificate
+        ? { chineseStudyCertificate: syncedChineseStudyCertificate }
+        : {}),
+      ...(syncedChineseVisa ? { chineseVisa: syncedChineseVisa } : {}),
     };
 
     const existingResolvedJson = (cur.resolvedFieldsJson || {}) as Record<string, unknown>;
@@ -3021,7 +3228,255 @@ export async function createAppServer() {
     }
   );
 
-  // --- PHASE-2 BROWSER EXTENSION AUTOFILL API ---
+  // --- PHASE-2 BROWSER EXTENSION AUTOFILL & UNIAPPLY SYNC API ---
+  async function loadAutofillProfileForStudent(studentId: number) {
+    const found = await db.select().from(students).where(eq(students.id, studentId)).limit(1);
+    if (!found[0]) return null;
+    const s = found[0];
+    const [apps, allUnis] = await Promise.all([
+      db
+        .select()
+        .from(applications)
+        .where(eq(applications.studentId, studentId))
+        .orderBy(desc(applications.createdAt)),
+      db.select().from(universities),
+    ]);
+    const uniById = new Map(allUnis.map((u) => [u.id, u]));
+
+    const decryptedAddress = decryptSecret(s.addressEncrypted);
+    const decryptedFatherId = decryptSecret(s.fatherIdEncrypted);
+    const decryptedMotherId = decryptSecret(s.motherIdEncrypted);
+    const profileExt = buildPortfolioProfileFromStudent(s, {
+      address: decryptedAddress,
+      fatherIdOrPassport: decryptedFatherId,
+      motherIdOrPassport: decryptedMotherId,
+    });
+
+    const effectiveAddress =
+      decryptedAddress.trim() ||
+      buildFallbackAddressFromBirthplace(s.placeOfBirth, profileExt.country || s.nationality)
+        .address;
+
+    return {
+      schemaVersion: '2026-01',
+      studentId: s.id,
+      passport: {
+        passportNumber: s.passportNumber,
+        surname: s.surname,
+        givenName: s.givenName,
+        fullName: s.fullName,
+        gender: profileExt.gender,
+        religion: profileExt.religion,
+        maritalStatus: profileExt.maritalStatus,
+        nationality: s.nationality,
+        country: profileExt.country,
+        currentOccupation: profileExt.currentOccupation,
+        drugHistory: profileExt.drugHistory || 'NO',
+        physicalStatus: profileExt.physicalStatus || 'HEALTHY',
+        placeOfBirth: s.placeOfBirth,
+        dateOfBirth: s.dateOfBirth,
+        issueDate: s.passportIssueDate,
+        expiryDate: s.passportExpiryDate,
+      },
+      contact: {
+        phone: s.phone,
+        email: s.email,
+        address: effectiveAddress,
+        addressCountry: profileExt.addressCountry,
+        addressProvince: profileExt.addressProvince || '',
+        addressCity: profileExt.addressCity,
+        addressZip: profileExt.addressZip,
+      },
+      parents: {
+        father: {
+          name: s.fatherName,
+          dateOfBirth: s.fatherDob,
+          idOrPassportNumber: decryptedFatherId,
+          occupation: profileExt.familyMembers[0]?.occupation || '',
+          organization: profileExt.familyMembers[0]?.organization || '',
+          phone: profileExt.familyMembers[0]?.phone || s.phone,
+          email: profileExt.familyMembers[0]?.email || s.email,
+          address: profileExt.familyMembers[0]?.address || effectiveAddress,
+        },
+        mother: {
+          name: s.motherName,
+          dateOfBirth: s.motherDob,
+          idOrPassportNumber: decryptedMotherId,
+          occupation: profileExt.familyMembers[1]?.occupation || '',
+          organization: profileExt.familyMembers[1]?.organization || '',
+          phone: profileExt.familyMembers[1]?.phone || s.phone,
+          email: profileExt.familyMembers[1]?.email || s.email,
+          address: profileExt.familyMembers[1]?.address || effectiveAddress,
+        },
+      },
+      familyMembers: profileExt.familyMembers.filter((fm) =>
+        Boolean(
+          fm &&
+            (fm.name?.trim() ||
+              fm.occupation?.trim() ||
+              fm.organization?.trim() ||
+              fm.idOrPassportNumber?.trim() ||
+              fm.dateOfBirth?.trim())
+        )
+      ),
+      education: {
+        institutionName: s.institutionName,
+        subjectMajor: s.subjectMajor,
+        duration: s.educationDuration,
+        history: profileExt.educationHistory.filter((edu) =>
+          Boolean(
+            edu &&
+              (edu.universityName?.trim() ||
+                edu.major?.trim() ||
+                edu.studyDuration?.trim())
+          )
+        ),
+      },
+      workExperience: Array.isArray(profileExt.workExperience)
+        ? profileExt.workExperience.filter((w) =>
+            Boolean(
+              w &&
+                (w.company?.trim() ||
+                  w.workEngaged?.trim() ||
+                  w.position?.trim() ||
+                  w.duration?.trim() ||
+                  w.achievements?.trim())
+            )
+          )
+        : [],
+      englishProficiency: profileExt.englishProficiency || null,
+      cscaScoreReport: profileExt.cscaScoreReport || null,
+      studentInChina: profileExt.studentInChina || 'no',
+      chineseStudyCertificate: profileExt.chineseStudyCertificate || null,
+      chineseVisa: profileExt.chineseVisa || null,
+      referee: profileExt.referee || getRuntimeCrmConfig().referee || DEFAULT_REFEREE_PROFILE,
+      financialSupport: profileExt.financialSupport,
+      applications: apps.map((a) => {
+        const resolved = resolveApplicationPortalDetails(a, uniById.get(a.universityId));
+        return {
+          applicationId: a.id,
+          universityName: a.universityName,
+          majorName: a.majorName,
+          status: a.status,
+          portalUrl: resolved.portalUrl,
+          notes: resolved.universityNotes,
+          credentials: {
+            username: resolved.portalUsername,
+            password: resolved.portalPassword,
+          },
+        };
+      }),
+    };
+  }
+
+  app.options('/api/extension/students', extensionCors);
+  app.get(
+    '/api/extension/students',
+    extensionCors,
+    requireAuthOrExtension,
+    async (_req, res) => {
+      try {
+        const [studRows, appRows] = await Promise.all([
+          db.select().from(students).orderBy(desc(students.updatedAt)).limit(250),
+          db.select().from(applications).orderBy(desc(applications.updatedAt)),
+        ]);
+
+        const primaryAppByStudent = new Map<number, typeof applications.$inferSelect>();
+        for (const a of appRows) {
+          if (!primaryAppByStudent.has(a.studentId)) {
+            primaryAppByStudent.set(a.studentId, a);
+          }
+        }
+
+        const list = studRows.map((s) => {
+          const app = primaryAppByStudent.get(s.id);
+          const resolvedJson = (s.resolvedFieldsJson || {}) as Record<string, unknown>;
+          const storedExt = (resolvedJson._portfolioProfile || {}) as Record<string, unknown>;
+          const eng = storedExt.englishProficiency as
+            | { testType?: string; overallScore?: string }
+            | undefined;
+          const englishSummary = eng?.testType
+            ? `${eng.testType}${eng.overallScore ? ` ${eng.overallScore}` : ''}`
+            : '';
+          const countryName = String(storedExt.country || s.nationality || '').trim();
+          const uniName = app?.universityName || '';
+
+          return {
+            id: s.id,
+            fullName: s.fullName || [s.surname, s.givenName].filter(Boolean).join(' ') || 'Student',
+            passportNumber: s.passportNumber || '',
+            nationality: s.nationality || countryName,
+            countryCode: deriveCountryCode(countryName),
+            universityName: uniName,
+            universityCode: deriveUniversityShortCode(uniName),
+            majorName: app?.majorName || s.subjectMajor || '',
+            status: app?.status || 'Draft',
+            englishSummary,
+            applicationId: app?.id || null,
+            portalUrl: app?.portalUrl || '',
+          };
+        });
+
+        return res.json({ students: list });
+      } catch (err) {
+        return res.status(500).json({
+          error: err instanceof Error ? err.message : 'Failed to sync CRM students.',
+        });
+      }
+    }
+  );
+
+  app.options('/api/extension/map-fields', extensionCors);
+  app.post(
+    '/api/extension/map-fields',
+    extensionCors,
+    requireAuthOrExtension,
+    async (req, res) => {
+      try {
+        const studentId = Number(req.body?.studentId);
+        if (!Number.isInteger(studentId) || studentId <= 0) {
+          return res.status(400).json({ error: 'Valid studentId is required.' });
+        }
+        const profile = await loadAutofillProfileForStudent(studentId);
+        if (!profile) {
+          return res.status(404).json({ error: 'Student not found.' });
+        }
+        const rawFields: unknown[] = Array.isArray(req.body?.fields) ? req.body.fields : [];
+        const fields: ExtensionPortalFieldInput[] = rawFields
+          .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
+          .slice(0, 45)
+          .map((f) => ({
+            key: String(f.key || '').trim(),
+            label: String(f.label || '').trim(),
+            tagName: String(f.tagName || 'INPUT').trim(),
+            inputType: String(f.inputType || 'text').trim(),
+            placeholder: typeof f.placeholder === 'string' ? f.placeholder.trim() : '',
+            options: Array.isArray(f.options)
+              ? f.options.filter((o: unknown): o is string => typeof o === 'string').slice(0, 60)
+              : undefined,
+          }))
+          .filter((f: ExtensionPortalFieldInput) => Boolean(f.key && (f.label || f.placeholder)));
+
+        if (fields.length === 0) {
+          return res.json({ mappings: [] });
+        }
+
+        const mappings = await mapPortalFieldsWithAI({
+          profile: profile as unknown as Record<string, unknown>,
+          pageTitle: typeof req.body?.pageTitle === 'string' ? req.body.pageTitle : undefined,
+          pageUrl: typeof req.body?.pageUrl === 'string' ? req.body.pageUrl : undefined,
+          fields,
+        });
+
+        return res.json({ mappings });
+      } catch (err) {
+        return res.status(500).json({
+          error: err instanceof Error ? err.message : 'Failed to analyze portal fields.',
+        });
+      }
+    }
+  );
+
   app.options('/api/students/:id/autofill-profile', extensionCors);
   app.get(
     '/api/students/:id/autofill-profile',
@@ -3032,20 +3487,10 @@ export async function createAppServer() {
       if (!Number.isInteger(id) || id <= 0) {
         return res.status(400).json({ error: 'Invalid student ID.' });
       }
-      const found = await db.select().from(students).where(eq(students.id, id)).limit(1);
-      if (!found[0]) {
+      const payload = await loadAutofillProfileForStudent(id);
+      if (!payload) {
         return res.status(404).json({ error: 'Student not found.' });
       }
-      const s = found[0];
-      const [apps, allUnis] = await Promise.all([
-        db
-          .select()
-          .from(applications)
-          .where(eq(applications.studentId, id))
-          .orderBy(desc(applications.createdAt)),
-        db.select().from(universities),
-      ]);
-      const uniById = new Map(allUnis.map((u) => [u.id, u]));
 
       await writeAuditLog({
         actorUid: req.staffUser!.uid,
@@ -3056,96 +3501,7 @@ export async function createAppServer() {
         details: 'Phase-2 autofill profile fetched',
       });
 
-      const decryptedAddress = decryptSecret(s.addressEncrypted);
-      const decryptedFatherId = decryptSecret(s.fatherIdEncrypted);
-      const decryptedMotherId = decryptSecret(s.motherIdEncrypted);
-      const profileExt = buildPortfolioProfileFromStudent(s, {
-        address: decryptedAddress,
-        fatherIdOrPassport: decryptedFatherId,
-        motherIdOrPassport: decryptedMotherId,
-      });
-
-      const effectiveAddress =
-        decryptedAddress.trim() ||
-        buildFallbackAddressFromBirthplace(s.placeOfBirth, profileExt.country || s.nationality)
-          .address;
-
-      return res.json({
-        schemaVersion: '2026-01',
-        studentId: s.id,
-        passport: {
-          passportNumber: s.passportNumber,
-          surname: s.surname,
-          givenName: s.givenName,
-          fullName: s.fullName,
-          gender: profileExt.gender,
-          religion: profileExt.religion,
-          maritalStatus: profileExt.maritalStatus,
-          nationality: s.nationality,
-          country: profileExt.country,
-          currentOccupation: profileExt.currentOccupation,
-          drugHistory: profileExt.drugHistory || 'NO',
-          physicalStatus: profileExt.physicalStatus || 'HEALTHY',
-          placeOfBirth: s.placeOfBirth,
-          dateOfBirth: s.dateOfBirth,
-          issueDate: s.passportIssueDate,
-          expiryDate: s.passportExpiryDate,
-        },
-        contact: {
-          phone: s.phone,
-          email: s.email,
-          address: effectiveAddress,
-          addressCountry: profileExt.addressCountry,
-          addressProvince: profileExt.addressProvince || '',
-          addressCity: profileExt.addressCity,
-          addressZip: profileExt.addressZip,
-        },
-        parents: {
-          father: {
-            name: s.fatherName,
-            dateOfBirth: s.fatherDob,
-            idOrPassportNumber: decryptedFatherId,
-            occupation: profileExt.familyMembers[0]?.occupation || '',
-            organization: profileExt.familyMembers[0]?.organization || '',
-            phone: profileExt.familyMembers[0]?.phone || s.phone,
-            email: profileExt.familyMembers[0]?.email || s.email,
-            address: profileExt.familyMembers[0]?.address || effectiveAddress,
-          },
-          mother: {
-            name: s.motherName,
-            dateOfBirth: s.motherDob,
-            idOrPassportNumber: decryptedMotherId,
-            occupation: profileExt.familyMembers[1]?.occupation || '',
-            organization: profileExt.familyMembers[1]?.organization || '',
-            phone: profileExt.familyMembers[1]?.phone || s.phone,
-            email: profileExt.familyMembers[1]?.email || s.email,
-            address: profileExt.familyMembers[1]?.address || effectiveAddress,
-          },
-        },
-        education: {
-          institutionName: s.institutionName,
-          subjectMajor: s.subjectMajor,
-          duration: s.educationDuration,
-          history: profileExt.educationHistory,
-        },
-        referee: profileExt.referee || getRuntimeCrmConfig().referee || DEFAULT_REFEREE_PROFILE,
-        financialSupport: profileExt.financialSupport,
-        applications: apps.map((a) => {
-          const resolved = resolveApplicationPortalDetails(a, uniById.get(a.universityId));
-          return {
-            applicationId: a.id,
-            universityName: a.universityName,
-            majorName: a.majorName,
-            status: a.status,
-            portalUrl: resolved.portalUrl,
-            notes: resolved.universityNotes,
-            credentials: {
-              username: resolved.portalUsername,
-              password: resolved.portalPassword,
-            },
-          };
-        }),
-      });
+      return res.json(payload);
     }
   );
 
@@ -4294,9 +4650,57 @@ export async function createAppServer() {
     );
     if (
       !allowCheckboxes &&
+      slots.some((s) => s.mappedFieldKey.startsWith('checkbox'))
+    ) {
+      return true;
+    }
+    if (
       slots.some(
         (s) =>
-          s.mappedFieldKey.startsWith('checkbox') || s.mappedFieldKey === 'genderCheckText'
+          /months?\s*\/\s*years?|studied\s+in/i.test(
+            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
+          ) && s.mappedFieldKey === 'country'
+      )
+    ) {
+      return true;
+    }
+    if (
+      slots.some(
+        (s) =>
+          /^(?:address|addr|地址|住址)/i.test((s.docxLabelPrefix || s.detectedLabel || '').trim()) &&
+          s.mappedFieldKey === 'phone'
+      )
+    ) {
+      return true;
+    }
+    if (
+      slots.some(
+        (s) =>
+          /(?:当前学习|current\s*institution|enrolled\s*\/?\s*employed)/i.test(
+            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
+          ) && s.mappedFieldKey === 'custom'
+      )
+    ) {
+      return true;
+    }
+    if (
+      slots.some(
+        (s) =>
+          /(?:work\s*experience|工作经历|从事工作|工作单位)/i.test(
+            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
+          ) &&
+          s.mappedFieldKey === 'custom'
+      )
+    ) {
+      return true;
+    }
+    if (
+      slots.some(
+        (s) =>
+          /(?:tel\s*&\s*e?-?mail|联系电话和邮箱)/i.test(
+            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
+          ) &&
+          (s.mappedFieldKey === 'fatherOccupation' || s.mappedFieldKey === 'motherOccupation')
       )
     ) {
       return true;
@@ -4368,6 +4772,29 @@ export async function createAppServer() {
         /guangzhou|guangdong|广州市越秀区|mmarufbd@|510098/i.test(
           `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''} ${s.docxTargetText || ''}`
         )
+      )
+    ) {
+      return true;
+    }
+    if (
+      slots.some(
+        (s) =>
+          (s.mappedFieldKey === 'gender' || s.mappedFieldKey === 'maritalStatus') &&
+          s.docxReplaceMode !== 'checkbox' &&
+          /:p:\d+$/.test(s.docxLocator || '') &&
+          /(?:男|女|单身|已婚|未婚|male|female|single|married|gender|marital)/i.test(
+            `${s.docxTargetText || ''} ${s.detectedLabel || ''}`
+          )
+      )
+    ) {
+      return true;
+    }
+    if (
+      slots.some(
+        (s) =>
+          /:hl:1$/.test(s.docxLocator || '') &&
+          s.mappedFieldKey === 'country' &&
+          /^country/i.test((s.detectedLabel || '').trim())
       )
     ) {
       return true;
@@ -5732,6 +6159,385 @@ export async function createAppServer() {
       return res.status(statusCode).json({
         error: err instanceof Error ? err.message : 'Failed to fill offline form bundle.',
       });
+    }
+  });
+
+  // --- FILE RENAME (GUET) ---
+  app.post(
+    '/api/guet-rename/analyze',
+    requireAuth,
+    scanLimiter,
+    (req, res, next) => {
+      guetUpload.array('files', 35)(req, res, (err: unknown) => {
+        if (err) {
+          const msg =
+            err instanceof multer.MulterError
+              ? err.code === 'LIMIT_FILE_SIZE'
+                ? 'One of the uploaded files exceeds the 40 MB size limit.'
+                : err.code === 'LIMIT_FILE_COUNT'
+                ? 'Maximum 35 files can be uploaded in a single batch.'
+                : err.message
+              : err instanceof Error
+              ? err.message
+              : 'File upload error.';
+          return res.status(400).json({ error: msg });
+        }
+        next();
+      });
+    },
+    async (req, res) => {
+      try {
+        const uploaded = (req.files as Express.Multer.File[] | undefined) || [];
+        if (uploaded.length === 0) {
+          return res.status(400).json({
+            error: 'Upload at least one student document (PDF, JPG, PNG, DOCX, or ZIP).',
+          });
+        }
+
+        const inferMimeFromExt = (ext: string): string => {
+          if (ext === '.pdf') return 'application/pdf';
+          if (ext === '.png') return 'image/png';
+          if (ext === '.webp') return 'image/webp';
+          if (ext === '.docx') {
+            return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+          }
+          if (ext === '.doc') return 'application/msword';
+          if (ext === '.txt') return 'text/plain';
+          return 'image/jpeg';
+        };
+
+        const rawDocs: Array<{ fileName: string; mimeType: string; buffer: Buffer }> = [];
+
+        for (const f of uploaded) {
+          const ext = path.extname(f.originalname).toLowerCase();
+          const isZip =
+            ext === '.zip' ||
+            f.mimetype === 'application/zip' ||
+            f.mimetype === 'application/x-zip-compressed';
+
+          if (isZip) {
+            const zip = await JSZip.loadAsync(f.buffer);
+            for (const entry of Object.values(zip.files)) {
+              if (entry.dir) continue;
+              const baseName = path.basename(entry.name);
+              if (
+                !baseName ||
+                baseName.startsWith('._') ||
+                entry.name.includes('__MACOSX') ||
+                baseName === '.DS_Store'
+              ) {
+                continue;
+              }
+              const innerExt = path.extname(baseName).toLowerCase();
+              if (!ALLOWED_EXTENSIONS.has(innerExt)) continue;
+              const innerBuf = await entry.async('nodebuffer');
+              if (innerBuf.byteLength > 25 * 1024 * 1024) continue;
+              const av = await scanFileForViruses(innerBuf, baseName);
+              if (!av.clean) continue;
+              rawDocs.push({
+                fileName: baseName,
+                mimeType: inferMimeFromExt(innerExt),
+                buffer: innerBuf,
+              });
+            }
+            continue;
+          }
+
+          if (!ALLOWED_EXTENSIONS.has(ext) && !ALLOWED_MIMES.has(f.mimetype)) {
+            return res.status(400).json({
+              error: `Unsupported file format for "${f.originalname}". Accepted: PDF, JPG, PNG, WEBP, DOC, DOCX, ZIP.`,
+            });
+          }
+          const avCheck = await scanFileForViruses(f.buffer, f.originalname);
+          if (!avCheck.clean) {
+            return res.status(400).json({
+              error: avCheck.reason || 'File rejected by safety check.',
+            });
+          }
+          rawDocs.push({
+            fileName: f.originalname,
+            mimeType:
+              f.mimetype && f.mimetype !== 'application/octet-stream'
+                ? f.mimetype
+                : inferMimeFromExt(ext),
+            buffer: f.buffer,
+          });
+        }
+
+        if (rawDocs.length === 0) {
+          return res.status(400).json({
+            error: 'No valid student document files found inside the uploaded selection.',
+          });
+        }
+
+        void guetTempStorage.pruneOlderThan('guet-rename', 30 * 60 * 1000);
+
+        const prepared: GuetAnalyzeInputFile[] = await Promise.all(
+          rawDocs.slice(0, 35).map(async (doc) => {
+            const stored = await guetTempStorage.putObject(doc.buffer, doc.fileName, 'guet-rename');
+            return {
+              storageKey: stored.storageKey,
+              originalFileName: doc.fileName,
+              mimeType: doc.mimeType,
+              buffer: doc.buffer,
+              previewUrl: `/api/documents/file?key=${encodeURIComponent(stored.storageKey)}`,
+            };
+          })
+        );
+
+        const result = await analyzeFilesForGuetRename(prepared);
+
+        await writeAuditLog({
+          actorUid: req.staffUser!.uid,
+          actorEmail: req.staffUser!.email,
+          action: 'GUET_FILES_ANALYZED',
+          entityType: 'guet_rename',
+          entityId: result.detectedPassportNumber || 'batch',
+          details: `Analyzed ${prepared.length} file(s) for GUET Chinese rename`,
+        });
+
+        return res.json(result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to analyze GUET documents.';
+        return res.status(500).json({ error: msg });
+      }
+    }
+  );
+
+  app.post('/api/guet-rename/analyze-student', requireAuth, scanLimiter, async (req, res) => {
+    try {
+      const studentId = Number(req.body?.studentId);
+      if (!Number.isInteger(studentId) || studentId <= 0) {
+        return res.status(400).json({ error: 'Valid studentId is required.' });
+      }
+
+      const [studRows, docRows, appRows] = await Promise.all([
+        db.select().from(students).where(eq(students.id, studentId)).limit(1),
+        db
+          .select()
+          .from(studentDocuments)
+          .where(eq(studentDocuments.studentId, studentId))
+          .orderBy(asc(studentDocuments.id)),
+        db
+          .select()
+          .from(applications)
+          .where(eq(applications.studentId, studentId))
+          .orderBy(desc(applications.updatedAt)),
+      ]);
+
+      if (!studRows[0]) {
+        return res.status(404).json({ error: 'Student portfolio not found.' });
+      }
+      if (docRows.length === 0) {
+        return res.status(400).json({
+          error: 'This student has no saved document files yet. Upload files directly to identify and rename.',
+        });
+      }
+
+      const prepared: GuetAnalyzeInputFile[] = [];
+      for (const d of docRows) {
+        try {
+          const buf = await fileStorage.getObject(d.storageKey);
+          prepared.push({
+            storageKey: d.storageKey,
+            originalFileName: d.fileName,
+            mimeType: d.mimeType || 'application/octet-stream',
+            buffer: buf,
+            previewUrl: `/api/documents/file?key=${encodeURIComponent(d.storageKey)}`,
+          });
+        } catch {
+          // Skip missing file object gracefully
+        }
+      }
+
+      if (prepared.length === 0) {
+        return res.status(404).json({
+          error: 'Stored document files for this student could not be loaded.',
+        });
+      }
+
+      const result = await analyzeFilesForGuetRename(prepared);
+      const s = studRows[0];
+      const guetApp =
+        appRows.find((a) => /guet|guilin\s*university\s*of\s*electronic/i.test(a.universityName)) ||
+        appRows[0];
+
+      return res.json({
+        items: result.items,
+        detectedPassportNumber: s.passportNumber || result.detectedPassportNumber,
+        detectedStudentName:
+          s.fullName || [s.surname, s.givenName].filter(Boolean).join(' ') || result.detectedStudentName,
+        detectedMajor: guetApp?.majorName || result.detectedMajor,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to analyze student documents for GUET.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/guet-rename/export-zip', requireAuth, async (req, res) => {
+    try {
+      const rawPassport = typeof req.body?.passportNumber === 'string' ? req.body.passportNumber : '';
+      const cleanPassport = sanitizePassportForFilename(rawPassport);
+      if (!cleanPassport) {
+        return res.status(400).json({
+          error: 'Passport number is required before exporting renamed GUET files.',
+        });
+      }
+
+      const studentName = typeof req.body?.studentName === 'string' ? req.body.studentName : '';
+      const majorName = typeof req.body?.majorName === 'string' ? req.body.majorName : '';
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+
+      const loadedItems: Array<{
+        originalFileName: string;
+        guetCategory: GuetSlotAssignment;
+        buffer: Buffer;
+      }> = [];
+
+      for (const raw of rawItems) {
+        if (!raw || typeof raw !== 'object') continue;
+        const storageKey = typeof raw.storageKey === 'string' ? raw.storageKey.trim() : '';
+        const originalFileName =
+          typeof raw.originalFileName === 'string' ? raw.originalFileName.trim() : '';
+        const catRaw = typeof raw.guetCategory === 'string' ? raw.guetCategory.trim() : 'unmatched';
+        if (!storageKey || !originalFileName) continue;
+        if (!storageKey.startsWith('guet-rename/') && !storageKey.startsWith('scans/')) {
+          return res.status(400).json({ error: 'Invalid file reference.' });
+        }
+        const guetCategory: GuetSlotAssignment = VALID_GUET_SLOT_KEYS.has(catRaw)
+          ? (catRaw as GuetSlotAssignment)
+          : 'unmatched';
+        if (guetCategory === 'unmatched') continue;
+
+        const buffer = await fileStorage.getObject(storageKey);
+        loadedItems.push({ originalFileName, guetCategory, buffer });
+      }
+
+      if (loadedItems.length === 0) {
+        return res.status(400).json({
+          error: 'No identified GUET documents selected to include in the ZIP.',
+        });
+      }
+
+      const { zipBuffer, zipFileName, includedCount } = await buildGuetRenamedZipBuffer({
+        passportNumber: cleanPassport,
+        studentName,
+        majorName,
+        items: loadedItems,
+      });
+
+      // Immediately delete all ephemeral GUET temp files (both matched and unmatched) so zero storage remains
+      const extraCleanupKeys = Array.isArray(req.body?.cleanupStorageKeys)
+        ? req.body.cleanupStorageKeys.filter((k: unknown): k is string => typeof k === 'string')
+        : [];
+      const itemKeys = rawItems
+        .map((r: unknown) =>
+          r && typeof r === 'object' && typeof (r as { storageKey?: unknown }).storageKey === 'string'
+            ? (r as { storageKey: string }).storageKey.trim()
+            : ''
+        )
+        .filter(Boolean);
+      const tempKeysToPurge = Array.from(
+        new Set([...extraCleanupKeys, ...itemKeys].filter((k) => k.startsWith('guet-rename/')))
+      );
+      if (tempKeysToPurge.length > 0) {
+        await Promise.allSettled(
+          tempKeysToPurge.map((key) => guetTempStorage.deleteObject(key))
+        );
+      }
+
+      await writeAuditLog({
+        actorUid: req.staffUser!.uid,
+        actorEmail: req.staffUser!.email,
+        action: 'GUET_FILES_RENAMED_EXPORTED',
+        entityType: 'guet_rename',
+        entityId: cleanPassport,
+        details: `Exported ${includedCount} GUET renamed file(s) in ${zipFileName} and purged ${tempKeysToPurge.length} temp file(s)`,
+      });
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', toUtf8ContentDisposition(zipFileName));
+      res.setHeader('X-Zip-Filename', encodeURIComponent(zipFileName));
+      res.setHeader('Content-Length', String(zipBuffer.byteLength));
+      return res.send(zipBuffer);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build GUET renamed ZIP.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/guet-rename/cleanup', requireAuth, async (req, res) => {
+    try {
+      const rawKeys: unknown[] = Array.isArray(req.body?.storageKeys) ? req.body.storageKeys : [];
+      const tempKeys: string[] = Array.from(
+        new Set<string>(
+          rawKeys
+            .filter((k): k is string => typeof k === 'string')
+            .map((k) => k.trim())
+            .filter((k) => k.startsWith('guet-rename/'))
+        )
+      );
+      if (tempKeys.length > 0) {
+        await Promise.allSettled(tempKeys.map((key) => guetTempStorage.deleteObject(key)));
+      }
+      return res.json({ deletedCount: tempKeys.length });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to cleanup temporary GUET files.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/guet-rename/download-single', requireAuth, async (req, res) => {
+    try {
+      const rawPassport = typeof req.body?.passportNumber === 'string' ? req.body.passportNumber : '';
+      const cleanPassport = sanitizePassportForFilename(rawPassport);
+      const storageKey = typeof req.body?.storageKey === 'string' ? req.body.storageKey.trim() : '';
+      const originalFileName =
+        typeof req.body?.originalFileName === 'string' ? req.body.originalFileName.trim() : '';
+      const catRaw = typeof req.body?.guetCategory === 'string' ? req.body.guetCategory.trim() : '';
+      const duplicateIndex = Number(req.body?.duplicateIndex) || 1;
+
+      if (!cleanPassport) {
+        return res.status(400).json({ error: 'Passport number is required to rename.' });
+      }
+      if (!storageKey || (!storageKey.startsWith('guet-rename/') && !storageKey.startsWith('scans/'))) {
+        return res.status(400).json({ error: 'Invalid file reference.' });
+      }
+      if (!VALID_GUET_SLOT_KEYS.has(catRaw)) {
+        return res.status(400).json({ error: 'File is not assigned to a GUET document category.' });
+      }
+
+      const renamedFileName = buildGuetRenamedFilename({
+        passportNumber: cleanPassport,
+        slotKey: catRaw as GuetSlotAssignment,
+        originalFileName,
+        duplicateIndex,
+      });
+      if (!renamedFileName) {
+        return res.status(400).json({ error: 'Unable to determine GUET target filename.' });
+      }
+
+      const buffer = await fileStorage.getObject(storageKey);
+      const ext = path.extname(originalFileName).toLowerCase();
+      const mimeMap: Record<string, string> = {
+        '.pdf': 'application/pdf',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.png': 'image/png',
+        '.webp': 'image/webp',
+        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.doc': 'application/msword',
+        '.txt': 'text/plain; charset=utf-8',
+      };
+      res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
+      res.setHeader('Content-Disposition', toUtf8ContentDisposition(renamedFileName));
+      res.setHeader('X-Renamed-Filename', encodeURIComponent(renamedFileName));
+      return res.send(buffer);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to download renamed file.';
+      return res.status(500).json({ error: msg });
     }
   });
 

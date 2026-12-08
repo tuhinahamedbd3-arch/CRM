@@ -130,6 +130,38 @@ export interface CscaScoreReportRecord {
   sourceFileName?: string;
 }
 
+export type StudentInChinaStatus = 'yes' | 'no' | '';
+
+export interface ChineseStudyCertificateRecord {
+  detected: boolean;
+  universityName: string;
+  major: string;
+  studyDuration: string;
+  degreeLevel?: string;
+  enrollmentDate?: string;
+  expectedGraduationDate?: string;
+  studentId?: string;
+  certificateNumber?: string;
+  issueDate?: string;
+  notes?: string;
+  sourceFileName?: string;
+}
+
+export interface ChineseVisaRecord {
+  detected: boolean;
+  visaType: string;
+  visaNumber: string;
+  issueDate: string;
+  expiryDate: string;
+  entries?: string;
+  durationOfStay?: string;
+  issuingAuthority?: string;
+  issuingPlace?: string;
+  passportNumber?: string;
+  notes?: string;
+  sourceFileName?: string;
+}
+
 export interface OtherDocMetadata {
   fileName: string;
   documentType: string;
@@ -143,6 +175,8 @@ export interface OtherDocMetadata {
   validityMonths?: number | null;
   englishProficiency?: EnglishProficiencyRecord;
   cscaScoreReport?: CscaScoreReportRecord;
+  chineseStudyCertificate?: ChineseStudyCertificateRecord;
+  chineseVisa?: ChineseVisaRecord;
 }
 
 export interface UploadedScanDocRef {
@@ -165,6 +199,9 @@ export interface ScanJobResult {
   documentValidityAlerts?: DocumentValidityRecord[];
   englishProficiency?: EnglishProficiencyRecord;
   cscaScoreReport?: CscaScoreReportRecord;
+  studentInChina?: StudentInChinaStatus;
+  chineseStudyCertificate?: ChineseStudyCertificateRecord;
+  chineseVisa?: ChineseVisaRecord;
   scholaroInfo: {
     country: string;
     level: string;
@@ -366,11 +403,21 @@ export interface PortfolioExtendedProfile {
   addressZip: string;
   educationHistory: EducationHistoryRow[];
   familyMembers: FamilyMemberRow[];
+  workExperience?: Array<{
+    duration?: string;
+    company?: string;
+    workEngaged?: string;
+    position?: string;
+    achievements?: string;
+  }>;
   referee?: RefereeProfile;
   financialSupport?: FinancialSupportProfile;
   documentValidity?: DocumentValidityRecord[];
   englishProficiency?: EnglishProficiencyRecord;
   cscaScoreReport?: CscaScoreReportRecord;
+  studentInChina?: StudentInChinaStatus;
+  chineseStudyCertificate?: ChineseStudyCertificateRecord;
+  chineseVisa?: ChineseVisaRecord;
   photoStorageKey?: string;
 }
 
@@ -416,6 +463,9 @@ export interface StudentPortfolioDetail {
   documentValidity?: DocumentValidityRecord[];
   englishProficiency?: EnglishProficiencyRecord;
   cscaScoreReport?: CscaScoreReportRecord;
+  studentInChina?: StudentInChinaStatus;
+  chineseStudyCertificate?: ChineseStudyCertificateRecord;
+  chineseVisa?: ChineseVisaRecord;
   photoStorageKey?: string;
   photoUrl?: string;
   resolvedFields: ResolvedFieldsMap;
@@ -474,11 +524,14 @@ export const OFFLINE_FORM_FIELD_OPTIONS: Array<{
   { key: 'genderTitleCase', label: 'Gender (Male / Female)', group: 'Personal' },
   { key: 'genderCheckText', label: 'Gender Checkbox Text (Male / Female)', group: 'Personal' },
   { key: 'placeOfBirth', label: 'Place of Birth', group: 'Personal' },
+  { key: 'birthCity', label: 'Place of Birth - City', group: 'Personal' },
+  { key: 'birthCountry', label: 'Place of Birth - Country', group: 'Personal' },
   { key: 'nationality', label: 'Nationality', group: 'Personal' },
   { key: 'country', label: 'Country', group: 'Personal' },
   { key: 'countryTitleCase', label: 'Country (Title Case)', group: 'Personal' },
   { key: 'nativeLanguage', label: 'Native Language', group: 'Personal' },
   { key: 'currentOccupation', label: 'Current Occupation / Status', group: 'Personal' },
+  { key: 'currentInstitution', label: 'Current Institution Enrolled/Employed', group: 'Personal' },
   { key: 'drugHistory', label: 'History of Drug Taking', group: 'Personal' },
   { key: 'physicalStatus', label: 'Physical Status', group: 'Personal' },
   { key: 'studentPhoto', label: 'Applicant Photo Box (Auto-Embed)', group: 'Personal' },
@@ -521,11 +574,27 @@ export const OFFLINE_FORM_FIELD_OPTIONS: Array<{
   { key: 'juniorHighDuration', label: 'Junior High Study Duration', group: 'Education' },
   { key: 'juniorHighMajor', label: 'Junior High Major', group: 'Education' },
   { key: 'juniorHighStatus', label: 'Junior High Education Status', group: 'Education' },
+  { key: 'educationAchievement', label: 'Academic Achievements / Awards', group: 'Education' },
+  { key: 'workExp1Duration', label: 'Work Experience 1 - Duration', group: 'Work Experience' },
+  { key: 'workExp1Company', label: 'Work Experience 1 - Company/Institution', group: 'Work Experience' },
+  { key: 'workExp1Work', label: 'Work Experience 1 - Work Engaged', group: 'Work Experience' },
+  { key: 'workExp1Position', label: 'Work Experience 1 - Position', group: 'Work Experience' },
+  { key: 'workExp1Achievements', label: 'Work Experience 1 - Achievements', group: 'Work Experience' },
+  { key: 'workExp2Duration', label: 'Work Experience 2 - Duration', group: 'Work Experience' },
+  { key: 'workExp2Company', label: 'Work Experience 2 - Company/Institution', group: 'Work Experience' },
+  { key: 'workExp2Work', label: 'Work Experience 2 - Work Engaged', group: 'Work Experience' },
+  { key: 'workExp2Position', label: 'Work Experience 2 - Position', group: 'Work Experience' },
+  { key: 'workExp2Achievements', label: 'Work Experience 2 - Achievements', group: 'Work Experience' },
+  { key: 'chineseStudyCity', label: 'Studied Chinese - City', group: 'Language' },
+  { key: 'chineseStudyCountry', label: 'Studied Chinese - Country', group: 'Language' },
+  { key: 'chineseStudyDuration', label: 'Studied Chinese - Duration', group: 'Language' },
   { key: 'refereeName', label: 'Referee Name / Organization', group: 'Referees' },
+  { key: 'refereeNationality', label: 'Referee Nationality', group: 'Referees' },
   { key: 'refereeInstitution', label: 'Referee Institution', group: 'Referees' },
   { key: 'refereeTitle', label: 'Referee Title / Relation', group: 'Referees' },
   { key: 'refereePhone', label: 'Referee Tel / Phone', group: 'Referees' },
   { key: 'refereeEmail', label: 'Referee Email', group: 'Referees' },
+  { key: 'refereeContactCombined', label: 'Referee Tel & Email Combined', group: 'Referees' },
   { key: 'refereeAddress', label: 'Referee Address', group: 'Referees' },
   { key: 'financialSupporterName', label: 'Financial Supporter Name', group: 'Financial Support' },
   { key: 'financialSupporterRelation', label: 'Financial Supporter Relation', group: 'Financial Support' },
@@ -537,6 +606,7 @@ export const OFFLINE_FORM_FIELD_OPTIONS: Array<{
   { key: 'sponsorRelation', label: 'Sponsor / Guardian Relation (FATHER)', group: 'Family' },
   { key: 'fatherName', label: "Father / Sponsor's Name", group: 'Family' },
   { key: 'fatherAge', label: "Father's Age (Auto-Calculated)", group: 'Family' },
+  { key: 'fatherNationality', label: "Father's Nationality", group: 'Family' },
   { key: 'fatherOccupation', label: "Father's Occupation / Job", group: 'Family' },
   { key: 'fatherOrganization', label: "Father's Organization / Company", group: 'Family' },
   { key: 'fatherDob', label: "Father's Date of Birth (YYYY-MM-DD)", group: 'Family' },
@@ -546,17 +616,35 @@ export const OFFLINE_FORM_FIELD_OPTIONS: Array<{
   { key: 'fatherIdOrPassport', label: "Father's ID / Passport No.", group: 'Family' },
   { key: 'fatherPhone', label: "Father's Contact Phone", group: 'Family' },
   { key: 'fatherEmail', label: "Father's Email / WeChat", group: 'Family' },
+  { key: 'fatherContactCombined', label: "Father's Tel & Email Combined", group: 'Family' },
   { key: 'fatherAddress', label: "Father's Address", group: 'Family' },
   { key: 'motherRelation', label: 'Mother Relation (MOTHER)', group: 'Family' },
   { key: 'motherName', label: "Mother's Name", group: 'Family' },
   { key: 'motherAge', label: "Mother's Age (Auto-Calculated)", group: 'Family' },
+  { key: 'motherNationality', label: "Mother's Nationality", group: 'Family' },
   { key: 'motherOccupation', label: "Mother's Occupation / Job", group: 'Family' },
   { key: 'motherOrganization', label: "Mother's Organization", group: 'Family' },
   { key: 'motherDob', label: "Mother's Date of Birth", group: 'Family' },
   { key: 'motherIdOrPassport', label: "Mother's ID / Passport No.", group: 'Family' },
   { key: 'motherPhone', label: "Mother's Contact Phone", group: 'Family' },
   { key: 'motherEmail', label: "Mother's Email / WeChat", group: 'Family' },
+  { key: 'motherContactCombined', label: "Mother's Tel & Email Combined", group: 'Family' },
   { key: 'motherAddress', label: "Mother's Address", group: 'Family' },
+  { key: 'spouseName', label: "Spouse's Name", group: 'Family' },
+  { key: 'spouseAge', label: "Spouse's Age", group: 'Family' },
+  { key: 'spouseOrganization', label: "Spouse's Organization", group: 'Family' },
+  { key: 'spouseOccupation', label: "Spouse's Occupation", group: 'Family' },
+  { key: 'spouseContactCombined', label: "Spouse's Tel & Email", group: 'Family' },
+  { key: 'sisterName', label: "Sister's Name", group: 'Family' },
+  { key: 'sisterAge', label: "Sister's Age", group: 'Family' },
+  { key: 'sisterOrganization', label: "Sister's Organization", group: 'Family' },
+  { key: 'sisterOccupation', label: "Sister's Occupation", group: 'Family' },
+  { key: 'sisterContactCombined', label: "Sister's Tel & Email", group: 'Family' },
+  { key: 'brotherName', label: "Brother's Name", group: 'Family' },
+  { key: 'brotherAge', label: "Brother's Age", group: 'Family' },
+  { key: 'brotherOrganization', label: "Brother's Organization", group: 'Family' },
+  { key: 'brotherOccupation', label: "Brother's Occupation", group: 'Family' },
+  { key: 'brotherContactCombined', label: "Brother's Tel & Email", group: 'Family' },
   { key: 'sponsorGenderCheckText', label: 'Guardian / Sponsor Gender Checkbox (Male / Female)', group: 'Checkboxes' },
   { key: 'maritalCheckText', label: 'Marital Status Checkbox (Single / Married)', group: 'Checkboxes' },
   { key: 'checkboxMale', label: 'Checkbox: Male', group: 'Checkboxes' },

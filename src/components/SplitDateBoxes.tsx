@@ -62,11 +62,11 @@ export function SplitDateBoxes({
   const boxWidthYear = compact ? 'w-[54px]' : 'w-[68px]';
   const boxWidthSmall = compact ? 'w-[40px]' : 'w-[50px]';
   const inputBase =
-    'font-mono-tabular rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/60 text-center font-semibold text-[#0B1F3A] transition focus:border-[#C9A24B] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-[#071324] dark:text-white dark:focus:border-[#C9A24B] dark:focus:bg-[#0B1F3A]';
+    'font-mono-tabular rounded-lg border border-[#141414]/25 bg-white text-center font-semibold text-[#141414] transition focus:border-[#141414] focus:bg-[#FEF9D7] focus:outline-none dark:border-[#FF8EB4]/30 dark:bg-[#190C14] dark:text-[#FFF0F6] dark:focus:border-[#EFE94E] dark:focus:bg-[#2A1421]';
   const inputSize = compact ? 'px-1.5 py-1 text-xs' : 'px-2 py-1.5 text-sm';
   const subLabelCls = compact
-    ? 'block text-center text-[9px] font-semibold tracking-wide text-[#526075] dark:text-[#9CB0C9]'
-    : 'block text-center text-[10px] font-semibold tracking-wide text-[#526075] dark:text-[#9CB0C9]';
+    ? 'block text-center text-[9px] font-semibold tracking-wide text-[#5C3A4A] dark:text-[#E3AFC6]'
+    : 'block text-center text-[10px] font-semibold tracking-wide text-[#5C3A4A] dark:text-[#E3AFC6]';
 
   return (
     <div className={`inline-flex items-end ${compact ? 'gap-1' : 'gap-1.5'}`}>
@@ -95,7 +95,7 @@ export function SplitDateBoxes({
         />
       </div>
 
-      <span className={`pb-1.5 font-mono-tabular text-xs font-bold text-[#526075] dark:text-[#9CB0C9]`}>
+      <span className="pb-1.5 font-mono-tabular text-xs font-bold text-[#5C3A4A] dark:text-[#E3AFC6]">
         -
       </span>
 
@@ -127,7 +127,7 @@ export function SplitDateBoxes({
         />
       </div>
 
-      <span className={`pb-1.5 font-mono-tabular text-xs font-bold text-[#526075] dark:text-[#9CB0C9]`}>
+      <span className="pb-1.5 font-mono-tabular text-xs font-bold text-[#5C3A4A] dark:text-[#E3AFC6]">
         -
       </span>
 
@@ -179,7 +179,7 @@ export function SplitDurationBoxes({
         ariaLabelPrefix={`${ariaLabelPrefix} Start`}
         onChange={(nextStart) => onChange(formatStudyDurationFromParts(nextStart, end))}
       />
-      <span className="pb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#9A7422] dark:text-[#D4AF5A]">
+      <span className="rounded bg-[#EFE94E] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#141414]">
         TO
       </span>
       <SplitDateBoxes

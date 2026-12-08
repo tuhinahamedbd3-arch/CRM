@@ -1,9 +1,12 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import mammoth from 'mammoth';
 import path from 'node:path';
+import { PDFDocument } from 'pdf-lib';
 import type { DocumentType } from '../types/crm.ts';
 import {
   classifyDocumentFromFilename,
+  isChineseStudyCertificateFilename,
+  isChineseVisaFilename,
   isCscaScoreFilename,
   isEnglishProficiencyFilename,
   isMedicalFilename,
@@ -12,6 +15,8 @@ import {
 } from '../utils/docClassifier.ts';
 import {
   APPLICATION_FORM_PROMPT,
+  CHINESE_STUDY_CERTIFICATE_PROMPT,
+  CHINESE_VISA_PROMPT,
   CLASSIFY_AND_EXTRACT_AUTO_PROMPT,
   CSCA_SCORE_REPORT_PROMPT,
   EDUCATION_DOC_PROMPT,
@@ -146,6 +151,28 @@ async function buildContentParts(
     ];
   }
 
+  const isPdf =
+    doc.mimeType === 'application/pdf' || ext === '.pdf';
+
+  let effectiveBuffer = doc.buffer;
+  if (isPdf && doc.buffer.byteLength > 0) {
+    try {
+      const pdfDoc = await PDFDocument.load(doc.buffer, { ignoreEncryption: true });
+      const totalPages = pdfDoc.getPageCount();
+      if (totalPages > 5) {
+        const keepIndices = Array.from(new Set([0, 1, 2, 3, totalPages - 1])).filter(
+          (i) => i >= 0 && i < totalPages
+        );
+        const trimmed = await PDFDocument.create();
+        const copied = await trimmed.copyPages(pdfDoc, keepIndices);
+        copied.forEach((p) => trimmed.addPage(p));
+        effectiveBuffer = Buffer.from(await trimmed.save());
+      }
+    } catch {
+      // Keep original PDF buffer if pdf-lib cannot parse/trim it
+    }
+  }
+
   const normalizedMime =
     doc.mimeType === 'image/jpg'
       ? 'image/jpeg'
@@ -164,7 +191,7 @@ async function buildContentParts(
   parts.push({
     inlineData: {
       mimeType: normalizedMime,
-      data: doc.buffer.toString('base64'),
+      data: effectiveBuffer.toString('base64'),
     },
   });
   return parts;
@@ -373,7 +400,7 @@ export class GeminiMultimodalExtractor implements IMultimodalExtractor {
       `File name: "${doc.fileName}".\n${CLASSIFY_AND_EXTRACT_AUTO_PROMPT}\nRespond strictly with JSON {"detectedType": "<one of the 9 types>"}.`
     );
 
-    const rawText = await this.generateWithModelFallback(parts, 7000, {
+    const rawText = await this.generateWithModelFallback(parts, 12000, {
       allowRetry: false,
       preferFastLite: true,
     });
@@ -400,10 +427,20 @@ export class GeminiMultimodalExtractor implements IMultimodalExtractor {
     } else if (resolvedType === 'Mother NID/Passport') {
       prompt = PARENT_ID_PROMPT('Mother');
     } else if (resolvedType === 'Transcript' || resolvedType === 'Certificate') {
-      prompt = EDUCATION_DOC_PROMPT;
+      if (isChineseStudyCertificateFilename(doc.fileName)) {
+        prompt = CHINESE_STUDY_CERTIFICATE_PROMPT;
+      } else if (isChineseVisaFilename(doc.fileName)) {
+        prompt = CHINESE_VISA_PROMPT;
+      } else {
+        prompt = EDUCATION_DOC_PROMPT;
+      }
     } else if (resolvedType === 'Other') {
       if (isResumeOrCvFilename(doc.fileName)) {
         prompt = RESUME_CV_PROMPT;
+      } else if (isChineseStudyCertificateFilename(doc.fileName)) {
+        prompt = CHINESE_STUDY_CERTIFICATE_PROMPT;
+      } else if (isChineseVisaFilename(doc.fileName)) {
+        prompt = CHINESE_VISA_PROMPT;
       } else if (isCscaScoreFilename(doc.fileName)) {
         prompt = CSCA_SCORE_REPORT_PROMPT;
       } else if (isEnglishProficiencyFilename(doc.fileName)) {
@@ -414,7 +451,11 @@ export class GeminiMultimodalExtractor implements IMultimodalExtractor {
     }
 
     const parts = await buildContentParts(doc, prompt);
-    const rawText = await this.generateWithModelFallback(parts, 15000, {
+    const isPdf =
+      doc.mimeType === 'application/pdf' || doc.fileName.toLowerCase().endsWith('.pdf');
+    const isImage = doc.mimeType.startsWith('image/');
+    const primaryTimeoutMs = isPdf ? 45000 : isImage ? 25000 : 18000;
+    const rawText = await this.generateWithModelFallback(parts, primaryTimeoutMs, {
       allowRetry: true,
     });
     return safeJsonParse<Record<string, unknown>>(rawText, {});
@@ -428,7 +469,9 @@ export class GeminiMultimodalExtractor implements IMultimodalExtractor {
     if (missingFields.length === 0) return [];
     const prompt = buildGapFillingPrompt(missingFields, doc.fileName, resolvedType);
     const parts = await buildContentParts(doc, prompt);
-    const rawText = await this.generateWithModelFallback(parts, 8500, {
+    const isPdf =
+      doc.mimeType === 'application/pdf' || doc.fileName.toLowerCase().endsWith('.pdf');
+    const rawText = await this.generateWithModelFallback(parts, isPdf ? 18000 : 12000, {
       allowRetry: false,
       preferFastLite: true,
     });
@@ -460,9 +503,14 @@ export class OpenAICompatibleExtractor implements IMultimodalExtractor {
     else if (resolvedType === 'Application Form') prompt = APPLICATION_FORM_PROMPT;
     else if (resolvedType === 'Father NID/Passport') prompt = PARENT_ID_PROMPT('Father');
     else if (resolvedType === 'Mother NID/Passport') prompt = PARENT_ID_PROMPT('Mother');
-    else if (resolvedType === 'Transcript' || resolvedType === 'Certificate') prompt = EDUCATION_DOC_PROMPT;
-    else if (resolvedType === 'Other') {
+    else if (resolvedType === 'Transcript' || resolvedType === 'Certificate') {
+      if (isChineseStudyCertificateFilename(doc.fileName)) prompt = CHINESE_STUDY_CERTIFICATE_PROMPT;
+      else if (isChineseVisaFilename(doc.fileName)) prompt = CHINESE_VISA_PROMPT;
+      else prompt = EDUCATION_DOC_PROMPT;
+    } else if (resolvedType === 'Other') {
       if (isResumeOrCvFilename(doc.fileName)) prompt = RESUME_CV_PROMPT;
+      else if (isChineseStudyCertificateFilename(doc.fileName)) prompt = CHINESE_STUDY_CERTIFICATE_PROMPT;
+      else if (isChineseVisaFilename(doc.fileName)) prompt = CHINESE_VISA_PROMPT;
       else if (isCscaScoreFilename(doc.fileName)) prompt = CSCA_SCORE_REPORT_PROMPT;
       else if (isEnglishProficiencyFilename(doc.fileName)) prompt = ENGLISH_PROFICIENCY_PROMPT;
       else if (isMedicalFilename(doc.fileName) || isNonCriminalFilename(doc.fileName)) {

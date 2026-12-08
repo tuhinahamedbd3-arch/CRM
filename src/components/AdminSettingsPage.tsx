@@ -981,8 +981,8 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
     return (
       <div className="space-y-4">
         <div className="h-36 animate-pulse rounded-2xl bg-[#0B1F3A]/90" />
-        <div className="h-12 animate-pulse rounded-xl bg-white/80 dark:bg-[#0E223D]/80" />
-        <div className="h-80 animate-pulse rounded-2xl border border-[#0B1F3A]/10 bg-white/70 dark:border-white/10 dark:bg-[#0E223D]/70" />
+        <div className="h-12 animate-pulse rounded-xl bg-white shadow-[3px_3px_0_#141414] dark:bg-[#2A1421]/90" />
+        <div className="h-80 animate-pulse rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white/85 dark:border-white/10 dark:bg-[#2A1421]/80" />
       </div>
     );
   }
@@ -993,18 +993,18 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       animate={{ opacity: 1, y: 0 }}
       className="space-y-5"
     >
-      {/* Navy Executive Control Hero */}
-      <section className="rounded-2xl border border-[#C9A24B]/35 bg-[#0B1F3A] p-5 text-[#FAF7F0] shadow-sm sm:p-6">
+      {/* Deep Yellow Control Panel Hero */}
+      <section className="rounded-2xl border-2 border-[#141414] bg-white p-5 text-[#141414] shadow-[4px_4px_0_#141414] sm:p-6">
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
           <div>
-            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#C9A24B]">
-              <SlidersHorizontal className="h-4 w-4" />
+            <div className="inline-flex items-center gap-2 rounded-md border border-[#141414] bg-[#EFE94E] px-2.5 py-0.5 text-xs font-bold uppercase tracking-[0.14em] text-[#141414]">
+              <SlidersHorizontal className="h-3.5 w-3.5" />
               CRM Master Control Panel
             </div>
-            <h1 className="font-serif-display mt-1.5 text-2xl font-bold tracking-tight sm:text-3xl">
+            <h1 className="font-serif-display mt-2 text-2xl font-bold tracking-tight sm:text-3xl">
               Control Panel &amp; System Administration
             </h1>
-            <p className="mt-1 max-w-2xl text-xs text-slate-300 sm:text-sm">
+            <p className="mt-1 max-w-2xl text-xs font-medium text-[#2E1320] sm:text-sm">
               Upgrade AI models, adjust branding &amp; compliance alert windows, manage encrypted university vaults, majors, offline forms, Scholaro rules, student files, and staff permissions.
             </p>
           </div>
@@ -1013,7 +1013,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
             <button
               type="button"
               onClick={() => void loadAllData()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-xs font-semibold text-white whitespace-nowrap transition hover:bg-white/15"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border-2 border-[#141414] bg-white px-3 py-2 text-xs font-semibold text-[#141414] whitespace-nowrap transition hover:bg-[#FEF9D7]"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Refresh
@@ -1025,15 +1025,15 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   type="button"
                   disabled={busyKey === 'export-backup'}
                   onClick={() => void handleExportBackup()}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#C9A24B]/60 bg-[#C9A24B]/15 px-3.5 py-2 text-xs font-semibold text-[#F3D283] whitespace-nowrap transition hover:bg-[#C9A24B]/25"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border-2 border-[#141414] bg-[#EFE94E] px-3.5 py-2 text-xs font-bold text-[#141414] whitespace-nowrap transition hover:bg-[#e5df38]"
                 >
                   <Database className="h-3.5 w-3.5" />
                   Export Backup (.json)
                 </button>
 
                 {confirmKey === 'reset-config' ? (
-                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/70 bg-red-950/70 px-2.5 py-1.5 text-xs">
-                    <span className="font-semibold text-red-200">Reset defaults?</span>
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border-2 border-[#141414] bg-red-100 px-2.5 py-1.5 text-xs">
+                    <span className="font-bold text-red-900">Reset defaults?</span>
                     <button
                       type="button"
                       onClick={() => void handleResetConfig()}
@@ -1044,7 +1044,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                     <button
                       type="button"
                       onClick={() => setConfirmKey(null)}
-                      className="rounded bg-white/15 px-2 py-0.5 text-slate-200 hover:bg-white/25"
+                      className="rounded border border-[#141414]/40 bg-white px-2 py-0.5 font-semibold text-[#141414] hover:bg-[#FEF9D7]"
                     >
                       Cancel
                     </button>
@@ -1053,7 +1053,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   <button
                     type="button"
                     onClick={() => setConfirmKey('reset-config')}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 whitespace-nowrap transition hover:border-red-400/60 hover:text-red-200"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border-2 border-[#141414] bg-white px-3 py-2 text-xs font-semibold text-[#141414] whitespace-nowrap transition hover:bg-red-50 hover:text-red-700"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Reset Defaults
@@ -1066,43 +1066,43 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
 
         {/* Live Telemetry Summary Strip */}
         {summary && (
-          <div className="mt-5 grid grid-cols-2 gap-2.5 border-t border-white/10 pt-4 sm:grid-cols-3 lg:grid-cols-6">
-            <div className="rounded-xl bg-white/5 px-3.5 py-2.5">
-              <p className="text-[11px] uppercase tracking-wider text-slate-300">Students</p>
-              <p className="font-mono-tabular mt-0.5 text-lg font-bold text-white">
+          <div className="mt-5 grid grid-cols-2 gap-2.5 border-t-2 border-[#141414]/20 pt-4 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="rounded-xl border border-[#141414] bg-white px-3.5 py-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#2E1320]">Students</p>
+              <p className="font-mono-tabular mt-0.5 text-lg font-bold text-[#141414]">
                 {summary.counts.students}
               </p>
             </div>
-            <div className="rounded-xl bg-white/5 px-3.5 py-2.5">
-              <p className="text-[11px] uppercase tracking-wider text-slate-300">Universities</p>
-              <p className="font-mono-tabular mt-0.5 text-lg font-bold text-white">
+            <div className="rounded-xl border border-[#141414] bg-white px-3.5 py-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#2E1320]">Universities</p>
+              <p className="font-mono-tabular mt-0.5 text-lg font-bold text-[#141414]">
                 {summary.counts.universities}{' '}
-                <span className="text-xs font-normal text-[#C9A24B]">
+                <span className="text-xs font-semibold text-[#141414]">
                   ({summary.counts.universitiesWithCredentials} vaulted)
                 </span>
               </p>
             </div>
-            <div className="rounded-xl bg-white/5 px-3.5 py-2.5">
-              <p className="text-[11px] uppercase tracking-wider text-slate-300">Majors</p>
-              <p className="font-mono-tabular mt-0.5 text-lg font-bold text-white">
+            <div className="rounded-xl border border-[#141414] bg-white px-3.5 py-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#2E1320]">Majors</p>
+              <p className="font-mono-tabular mt-0.5 text-lg font-bold text-[#141414]">
                 {summary.counts.majors}
               </p>
             </div>
-            <div className="rounded-xl bg-white/5 px-3.5 py-2.5">
-              <p className="text-[11px] uppercase tracking-wider text-slate-300">Offline Forms</p>
-              <p className="font-mono-tabular mt-0.5 text-lg font-bold text-white">
+            <div className="rounded-xl border border-[#141414] bg-white px-3.5 py-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#2E1320]">Offline Forms</p>
+              <p className="font-mono-tabular mt-0.5 text-lg font-bold text-[#141414]">
                 {summary.counts.offlineForms}
               </p>
             </div>
-            <div className="rounded-xl bg-white/5 px-3.5 py-2.5">
-              <p className="text-[11px] uppercase tracking-wider text-slate-300">Active AI</p>
-              <p className="font-mono-tabular mt-0.5 truncate text-sm font-bold text-[#F3D283]">
+            <div className="rounded-xl border border-[#141414] bg-[#F5EE9D] px-3.5 py-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#2E1320]">Active AI</p>
+              <p className="font-mono-tabular mt-0.5 truncate text-sm font-bold text-[#141414]">
                 {config.aiEngine.primaryModel}
               </p>
             </div>
-            <div className="rounded-xl bg-white/5 px-3.5 py-2.5">
-              <p className="text-[11px] uppercase tracking-wider text-slate-300">Staff Users</p>
-              <p className="font-mono-tabular mt-0.5 text-lg font-bold text-white">
+            <div className="rounded-xl border border-[#141414] bg-white px-3.5 py-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#2E1320]">Staff Users</p>
+              <p className="font-mono-tabular mt-0.5 text-lg font-bold text-[#141414]">
                 {summary.counts.staffUsers}
               </p>
             </div>
@@ -1111,8 +1111,8 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       </section>
 
       {!isAdmin && (
-        <div className="flex items-center gap-2.5 rounded-xl border border-[#C9A24B]/45 bg-[#FAF7F0] px-4 py-3 text-xs font-medium text-[#8B6615] dark:border-[#C9A24B]/30 dark:bg-[#0E223D] dark:text-[#F3D283]">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-[#C9A24B]" />
+        <div className="flex items-center gap-2.5 rounded-xl border border-[#141414]/45 bg-white px-4 py-3 text-xs font-medium text-[#141414] dark:border-[#FF8EB4]/40 dark:bg-[#2A1421] dark:text-[#F5EE9D]">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-[#141414]" />
           <span>
             You are signed in as Staff. Full system configuration, upgrades, and deletions require an Admin role.
           </span>
@@ -1120,7 +1120,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       )}
 
       {/* Control Panel Section Switcher */}
-      <div className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[#B5BBC5] bg-white p-1.5 shadow-[0_6px_14px_-6px_rgba(15,23,42,0.18)] dark:border-white/15 dark:bg-[#0E223D]">
+      <div className="flex items-center gap-1 overflow-x-auto rounded-xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-1.5 dark:border-white/15 dark:bg-[#2A1421]">
         {visibleTabs.map((tab) => {
           const Icon = tab.icon;
           const active = section === tab.id;
@@ -1134,14 +1134,14 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
               }}
               className={`relative z-10 inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
                 active
-                  ? 'text-white'
-                  : 'text-[#334155] hover:text-[#0B1F3A] dark:text-[#9CB0C9] dark:hover:text-white'
+                  ? 'text-[#141414] dark:text-white'
+                  : 'text-[#141414]/85 hover:text-[#141414] dark:text-[#E3AFC6] dark:hover:text-white'
               }`}
             >
               {active && (
                 <motion.span
                   layoutId="control-panel-subtab-pill"
-                  className="absolute inset-0 -z-10 rounded-lg bg-[linear-gradient(180deg,#0D2959_0%,#081C3E_55%,#05132C_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
+                  className="absolute inset-0 -z-10 rounded-lg border-2 border-[#141414] bg-white shadow-[2px_2px_0_#141414] dark:border-[#EFE94E]/60 dark:bg-[linear-gradient(180deg,#0D2959_0%,#081C3E_55%,#05132C_100%)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
                   transition={{ type: 'spring', stiffness: 260, damping: 24 }}
                 />
               )}
@@ -1156,17 +1156,17 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       {section === 'overview' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           {/* Agency Branding & Referee Profile */}
-          <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
-            <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+          <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
+            <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
               Agency Identity &amp; Default Referee
             </h2>
-            <p className="mt-0.5 text-xs text-[#526075] dark:text-[#9CB0C9]">
+            <p className="mt-0.5 text-xs text-[#2E1320] dark:text-[#E3AFC6]">
               Customize the CRM brand header and default agency referee details injected into new student portfolios and offline forms.
             </p>
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                   CRM Agency Name
                 </label>
                 <input
@@ -1174,11 +1174,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   disabled={!isAdmin}
                   value={config.agencyName}
                   onChange={(e) => setConfig({ ...config, agencyName: e.target.value })}
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs font-medium dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs font-medium dark:border-white/15 dark:bg-[#190C14]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                   Header Subtitle
                 </label>
                 <input
@@ -1186,11 +1186,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   disabled={!isAdmin}
                   value={config.agencySubtitle}
                   onChange={(e) => setConfig({ ...config, agencySubtitle: e.target.value })}
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs font-medium dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs font-medium dark:border-white/15 dark:bg-[#190C14]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                   Referee / Agency Name
                 </label>
                 <input
@@ -1203,11 +1203,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       referee: { ...config.referee, name: e.target.value },
                     })
                   }
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                   Referee Institution
                 </label>
                 <input
@@ -1220,11 +1220,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       referee: { ...config.referee, institution: e.target.value },
                     })
                   }
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                   Referee Title / Role
                 </label>
                 <input
@@ -1237,11 +1237,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       referee: { ...config.referee, title: e.target.value },
                     })
                   }
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                   Referee Phone
                 </label>
                 <input
@@ -1254,11 +1254,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       referee: { ...config.referee, phone: e.target.value },
                     })
                   }
-                  className="font-mono-tabular w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                  className="font-mono-tabular w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                   Referee Email
                 </label>
                 <input
@@ -1271,11 +1271,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       referee: { ...config.referee, email: e.target.value },
                     })
                   }
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                   Referee Office Address
                 </label>
                 <input
@@ -1288,7 +1288,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       referee: { ...config.referee, address: e.target.value },
                     })
                   }
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                 />
               </div>
             </div>
@@ -1296,22 +1296,22 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
 
           {/* AI Engine & Compliance Thresholds */}
           <div className="space-y-5">
-            <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
+            <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                     AI Extraction Engine &amp; Model Upgrade
                   </h2>
-                  <p className="mt-0.5 text-xs text-[#526075] dark:text-[#9CB0C9]">
+                  <p className="mt-0.5 text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                     Switch or upgrade active LLM models and vision automation live without restarting.
                   </p>
                 </div>
-                <Sparkles className="h-5 w-5 text-[#C9A24B]" />
+                <Sparkles className="h-5 w-5 text-[#141414]" />
               </div>
 
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     AI Provider
                   </label>
                   <select
@@ -1331,7 +1331,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                         },
                       });
                     }}
-                    className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs font-semibold dark:border-white/15 dark:bg-[#071324]"
+                    className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs font-semibold dark:border-white/15 dark:bg-[#190C14]"
                   >
                     <option value="gemini">Google Gemini</option>
                     <option value="openai">OpenAI Vision</option>
@@ -1339,7 +1339,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Max Scan Concurrency
                   </label>
                   <input
@@ -1357,12 +1357,12 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                         },
                       })
                     }
-                    className="font-mono-tabular w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                    className="font-mono-tabular w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Primary Model
                   </label>
                   <input
@@ -1375,7 +1375,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                         aiEngine: { ...config.aiEngine, primaryModel: e.target.value },
                       })
                     }
-                    className="font-mono-tabular w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                    className="font-mono-tabular w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                   />
                   <datalist id="primary-model-presets">
                     {(config.aiEngine.provider === 'openai'
@@ -1388,7 +1388,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Fallback / Fast Model
                   </label>
                   <input
@@ -1401,7 +1401,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                         aiEngine: { ...config.aiEngine, fallbackModel: e.target.value },
                       })
                     }
-                    className="font-mono-tabular w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                    className="font-mono-tabular w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                   />
                   <datalist id="fallback-model-presets">
                     {(config.aiEngine.provider === 'openai'
@@ -1414,13 +1414,13 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                 </div>
               </div>
 
-              <div className="mt-4 space-y-2.5 border-t border-[#0B1F3A]/10 pt-3.5 dark:border-white/10">
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0]/60 px-3.5 py-2.5 text-xs dark:border-white/10 dark:bg-[#071324]">
+              <div className="mt-4 space-y-2.5 border-t border-[#141414]/20 pt-3.5 dark:border-white/10">
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#141414]/20 bg-white px-3.5 py-2.5 text-xs dark:border-white/10 dark:bg-[#190C14]">
                   <div>
-                    <p className="font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                    <p className="font-semibold text-[#141414] dark:text-[#FFF0F6]">
                       Fast-Lite Document Classification
                     </p>
-                    <p className="text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                    <p className="text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                       Use lightweight model pass for rapid auto-sorting before deep field extraction.
                     </p>
                   </div>
@@ -1441,12 +1441,12 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   />
                 </label>
 
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0]/60 px-3.5 py-2.5 text-xs dark:border-white/10 dark:bg-[#071324]">
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#141414]/20 bg-white px-3.5 py-2.5 text-xs dark:border-white/10 dark:bg-[#190C14]">
                   <div>
-                    <p className="font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                    <p className="font-semibold text-[#141414] dark:text-[#FFF0F6]">
                       Auto White-Background Portrait Photo
                     </p>
-                    <p className="text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                    <p className="text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                       Automatically remove non-white studio backdrops on student photos before embedding into forms.
                     </p>
                   </div>
@@ -1470,17 +1470,17 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
             </div>
 
             {/* Medical & Non-Criminal Compliance Alert Windows */}
-            <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
-              <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+            <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
+              <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                 Medical &amp; Non-Criminal Validity Thresholds
               </h2>
-              <p className="mt-0.5 text-xs text-[#526075] dark:text-[#9CB0C9]">
+              <p className="mt-0.5 text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                 Configure how many months remaining trigger an expiry update alert (default 3 months) and default validity span from issue date.
               </p>
 
               <div className="mt-4 grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Medical Alert Window (Months)
                   </label>
                   <input
@@ -1498,11 +1498,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                         },
                       })
                     }
-                    className="font-mono-tabular w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                    className="font-mono-tabular w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Non-Criminal Alert Window (Months)
                   </label>
                   <input
@@ -1520,11 +1520,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                         },
                       })
                     }
-                    className="font-mono-tabular w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                    className="font-mono-tabular w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Default Medical Validity (Months)
                   </label>
                   <input
@@ -1542,11 +1542,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                         },
                       })
                     }
-                    className="font-mono-tabular w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                    className="font-mono-tabular w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Default Non-Criminal Validity (Months)
                   </label>
                   <input
@@ -1564,7 +1564,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                         },
                       })
                     }
-                    className="font-mono-tabular w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs dark:border-white/15 dark:bg-[#071324]"
+                    className="font-mono-tabular w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#190C14]"
                   />
                 </div>
               </div>
@@ -1576,7 +1576,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   type="button"
                   disabled={busyKey === 'save-config'}
                   onClick={() => void persistConfig(config)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#0B1F3A] px-5 py-2.5 text-sm font-semibold text-[#FAF7F0] shadow-sm transition hover:bg-[#16345d] dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#0B1F3A] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#16345d] dark:bg-[#FF8EB4] dark:text-[#141414]"
                 >
                   <Save className="h-4 w-4" />
                   {busyKey === 'save-config' ? 'Saving...' : 'Save & Apply System Upgrades'}
@@ -1589,13 +1589,13 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
 
       {/* SECTION 2: UNIVERSITIES & PORTAL VAULT */}
       {section === 'universities' && isAdmin && (
-        <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
+        <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div>
-              <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+              <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                 Universities &amp; Encrypted Portal Vault ({universities.length})
               </h2>
-              <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+              <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                 Add universities, import Excel/CSV login sheets, reveal &amp; edit portal credentials, or delete universities.
               </p>
             </div>
@@ -1614,7 +1614,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                 type="button"
                 disabled={busyKey === 'import-excel'}
                 onClick={() => excelInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#C9A24B]/55 bg-[#FAF7F0] px-3.5 py-2 text-xs font-semibold text-[#8B6615] hover:border-[#C9A24B] dark:border-[#C9A24B]/35 dark:bg-[#071324] dark:text-[#F3D283]"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#141414]/55 bg-[#F5EE9D] px-3.5 py-2 text-xs font-semibold text-[#141414] hover:border-[#141414] dark:border-[#FF8EB4]/45 dark:bg-[#190C14] dark:text-[#F5EE9D]"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5" />
                 {busyKey === 'import-excel' ? 'Syncing Excel...' : 'Sync Excel / CSV'}
@@ -1622,7 +1622,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
               <button
                 type="button"
                 onClick={() => setShowAddUni((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1F3A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#16345d] dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1F3A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#16345d] dark:bg-[#FF8EB4] dark:text-[#141414]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add University
@@ -1633,7 +1633,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
           {showAddUni && (
             <form
               onSubmit={handleCreateUniversity}
-              className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#C9A24B]/35 bg-[#FAF7F0]/75 p-4 sm:grid-cols-2 lg:grid-cols-4 dark:border-[#C9A24B]/25 dark:bg-[#071324]"
+              className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#141414]/40 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4 dark:border-[#EFE94E]/25 dark:bg-[#190C14]"
             >
               <input
                 type="text"
@@ -1641,62 +1641,62 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                 value={newUni.name}
                 onChange={(e) => setNewUni({ ...newUni, name: e.target.value })}
                 placeholder="University Name *"
-                className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs lg:col-span-2 dark:border-white/15 dark:bg-[#0E223D]"
+                className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs lg:col-span-2 dark:border-white/15 dark:bg-[#2A1421]"
               />
               <input
                 type="text"
                 value={newUni.country}
                 onChange={(e) => setNewUni({ ...newUni, country: e.target.value })}
                 placeholder="Country (e.g. China)"
-                className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#2A1421]"
               />
               <input
                 type="text"
                 value={newUni.city}
                 onChange={(e) => setNewUni({ ...newUni, city: e.target.value })}
                 placeholder="City (e.g. Beijing)"
-                className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#2A1421]"
               />
               <input
                 type="text"
                 value={newUni.portalUrl}
                 onChange={(e) => setNewUni({ ...newUni, portalUrl: e.target.value })}
                 placeholder="Portal URL (https://...)"
-                className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs lg:col-span-2 dark:border-white/15 dark:bg-[#0E223D]"
+                className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs lg:col-span-2 dark:border-white/15 dark:bg-[#2A1421]"
               />
               <input
                 type="text"
                 value={newUni.username}
                 onChange={(e) => setNewUni({ ...newUni, username: e.target.value })}
                 placeholder="Portal Username"
-                className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#2A1421]"
               />
               <input
                 type="text"
                 value={newUni.password}
                 onChange={(e) => setNewUni({ ...newUni, password: e.target.value })}
                 placeholder="Portal Password"
-                className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#2A1421]"
               />
               <input
                 type="text"
                 value={newUni.notes}
                 onChange={(e) => setNewUni({ ...newUni, notes: e.target.value })}
                 placeholder="Intake / Scholarship notes..."
-                className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs sm:col-span-2 lg:col-span-3 dark:border-white/15 dark:bg-[#0E223D]"
+                className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs sm:col-span-2 lg:col-span-3 dark:border-white/15 dark:bg-[#2A1421]"
               />
               <div className="flex items-center gap-2">
                 <button
                   type="submit"
                   disabled={busyKey === 'create-uni'}
-                  className="flex-1 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                  className="flex-1 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                 >
                   Create University
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowAddUni(false)}
-                  className="rounded-lg border border-[#0B1F3A]/15 px-3 py-2 text-xs font-semibold"
+                  className="rounded-lg border border-[#141414]/30 px-3 py-2 text-xs font-semibold"
                 >
                   Cancel
                 </button>
@@ -1705,19 +1705,19 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
           )}
 
           <div className="relative mt-4">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#526075]" />
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#2E1320]" />
             <input
               type="text"
               value={uniSearch}
               onChange={(e) => setUniSearch(e.target.value)}
               placeholder="Search university name, city, or notes..."
-              className="w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#071324]"
+              className="w-full rounded-xl border border-[#141414]/30 bg-white py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#190C14]"
             />
           </div>
 
-          <div className="mt-4 max-h-[520px] overflow-y-auto divide-y divide-[#0B1F3A]/10 rounded-xl border border-[#0B1F3A]/10 dark:divide-white/10 dark:border-white/10">
+          <div className="mt-4 max-h-[520px] overflow-y-auto divide-y divide-[#141414]/15 rounded-xl border border-[#141414]/20 dark:divide-white/10 dark:border-white/10">
             {filteredUniversities.length === 0 ? (
-              <div className="p-8 text-center text-xs text-[#526075] dark:text-[#9CB0C9]">
+              <div className="p-8 text-center text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                 No universities matched your search.
               </div>
             ) : (
@@ -1734,7 +1734,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                           value={editUniDraft.name}
                           onChange={(e) => setEditUniDraft({ ...editUniDraft, name: e.target.value })}
                           placeholder="University Name"
-                          className="rounded-lg border border-[#0B1F3A]/20 bg-white px-3 py-1.5 text-xs font-semibold lg:col-span-2 dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border border-[#141414]/35 bg-white px-3 py-1.5 text-xs font-semibold lg:col-span-2 dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <input
                           type="text"
@@ -1743,14 +1743,14 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             setEditUniDraft({ ...editUniDraft, country: e.target.value })
                           }
                           placeholder="Country"
-                          className="rounded-lg border border-[#0B1F3A]/20 bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border border-[#141414]/35 bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <input
                           type="text"
                           value={editUniDraft.city}
                           onChange={(e) => setEditUniDraft({ ...editUniDraft, city: e.target.value })}
                           placeholder="City"
-                          className="rounded-lg border border-[#0B1F3A]/20 bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border border-[#141414]/35 bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <input
                           type="text"
@@ -1759,7 +1759,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             setEditUniDraft({ ...editUniDraft, portalUrl: e.target.value })
                           }
                           placeholder="Portal URL"
-                          className="rounded-lg border border-[#0B1F3A]/20 bg-white px-3 py-1.5 text-xs lg:col-span-2 dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border border-[#141414]/35 bg-white px-3 py-1.5 text-xs lg:col-span-2 dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <input
                           type="text"
@@ -1768,7 +1768,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             setEditUniDraft({ ...editUniDraft, username: e.target.value })
                           }
                           placeholder="Portal Username"
-                          className="rounded-lg border border-[#0B1F3A]/20 bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border border-[#141414]/35 bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <input
                           type="text"
@@ -1777,7 +1777,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             setEditUniDraft({ ...editUniDraft, password: e.target.value })
                           }
                           placeholder="Portal Password"
-                          className="rounded-lg border border-[#0B1F3A]/20 bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border border-[#141414]/35 bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <input
                           type="text"
@@ -1786,13 +1786,13 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             setEditUniDraft({ ...editUniDraft, notes: e.target.value })
                           }
                           placeholder="Notes"
-                          className="rounded-lg border border-[#0B1F3A]/20 bg-white px-3 py-1.5 text-xs sm:col-span-2 lg:col-span-3 dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border border-[#141414]/35 bg-white px-3 py-1.5 text-xs sm:col-span-2 lg:col-span-3 dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() => void handleSaveUniversityEdit(u.id)}
-                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                           >
                             <Check className="h-3.5 w-3.5" />
                             Save
@@ -1800,7 +1800,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                           <button
                             type="button"
                             onClick={() => setEditingUniId(null)}
-                            className="rounded-lg border border-[#0B1F3A]/15 px-3 py-1.5 text-xs font-semibold"
+                            className="rounded-lg border border-[#141414]/30 px-3 py-1.5 text-xs font-semibold"
                           >
                             Cancel
                           </button>
@@ -1810,10 +1810,10 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-sm font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                            <p className="text-sm font-bold text-[#141414] dark:text-[#FFF0F6]">
                               {u.name}
                             </p>
-                            <span className="rounded bg-[#FAF7F0] px-2 py-0.5 text-[11px] font-medium text-[#526075] dark:bg-[#071324] dark:text-[#9CB0C9]">
+                            <span className="rounded bg-[#F5EE9D] px-2 py-0.5 text-[11px] font-medium text-[#2E1320] dark:bg-[#190C14] dark:text-[#E3AFC6]">
                               {u.country}
                               {u.city ? ` • ${u.city}` : ''}
                             </span>
@@ -1824,15 +1824,15 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             )}
                           </div>
                           {u.defaultPortalUrl && (
-                            <p className="font-mono-tabular truncate text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                            <p className="font-mono-tabular truncate text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                               {u.defaultPortalUrl}
                             </p>
                           )}
                           {u.notes && (
-                            <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">{u.notes}</p>
+                            <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">{u.notes}</p>
                           )}
                           {revealed && (
-                            <div className="mt-1.5 flex flex-wrap items-center gap-3 rounded-lg bg-[#FAF7F0] px-3 py-2 text-xs dark:bg-[#071324]">
+                            <div className="mt-1.5 flex flex-wrap items-center gap-3 rounded-lg bg-white px-3 py-2 text-xs dark:bg-[#190C14]">
                               <span>
                                 <strong>User:</strong>{' '}
                                 <code className="font-mono-tabular">{revealed.username || '—'}</code>
@@ -1849,7 +1849,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                           <button
                             type="button"
                             onClick={() => void handleRevealUni(u)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#0B1F3A]/15 px-2.5 py-1.5 text-xs font-semibold hover:bg-[#FAF7F0] dark:border-white/15 dark:hover:bg-white/10"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#141414]/30 px-2.5 py-1.5 text-xs font-semibold hover:bg-[#F5EE9D] dark:border-white/15 dark:hover:bg-white/10"
                           >
                             {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                             {revealed ? 'Hide' : 'Reveal'}
@@ -1857,7 +1857,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                           <button
                             type="button"
                             onClick={() => void startEditUniversity(u)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#0B1F3A]/15 px-2.5 py-1.5 text-xs font-semibold hover:bg-[#FAF7F0] dark:border-white/15 dark:hover:bg-white/10"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#141414]/30 px-2.5 py-1.5 text-xs font-semibold hover:bg-[#F5EE9D] dark:border-white/15 dark:hover:bg-white/10"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                             Edit
@@ -1874,7 +1874,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                               <button
                                 type="button"
                                 onClick={() => setConfirmKey(null)}
-                                className="px-1.5 text-[#526075] dark:text-slate-300"
+                                className="px-1.5 text-[#2E1320] dark:text-slate-300"
                               >
                                 Cancel
                               </button>
@@ -1902,29 +1902,29 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
 
       {/* SECTION 3: MAJORS DIRECTORY */}
       {section === 'majors' && isAdmin && (
-        <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
-          <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+        <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
+          <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
             Majors &amp; Degree Programs ({majors.length})
           </h2>
-          <p className="mt-0.5 text-xs text-[#526075] dark:text-[#9CB0C9]">
+          <p className="mt-0.5 text-xs text-[#2E1320] dark:text-[#E3AFC6]">
             Add new study programs, rename existing majors across applications, change degree levels, or delete unused majors.
           </p>
 
           <form
             onSubmit={handleAddMajor}
-            className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0]/70 p-4 sm:grid-cols-12 dark:border-white/10 dark:bg-[#071324]"
+            className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#141414]/20 bg-white p-4 sm:grid-cols-12 dark:border-white/10 dark:bg-[#190C14]"
           >
             <input
               type="text"
               value={newMajorName}
               onChange={(e) => setNewMajorName(e.target.value)}
               placeholder="Major Name (e.g. Aeronautical Engineering)"
-              className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs sm:col-span-6 dark:border-white/15 dark:bg-[#0E223D]"
+              className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs sm:col-span-6 dark:border-white/15 dark:bg-[#2A1421]"
             />
             <select
               value={newMajorDegree}
               onChange={(e) => setNewMajorDegree(e.target.value)}
-              className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs sm:col-span-4 dark:border-white/15 dark:bg-[#0E223D]"
+              className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs sm:col-span-4 dark:border-white/15 dark:bg-[#2A1421]"
             >
               {DEGREE_LEVEL_OPTIONS.map((lvl) => (
                 <option key={lvl} value={lvl}>
@@ -1935,7 +1935,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
             <button
               type="submit"
               disabled={busyKey === 'add-major'}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white sm:col-span-2 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white sm:col-span-2 dark:bg-[#FF8EB4] dark:text-[#141414]"
             >
               <Plus className="h-3.5 w-3.5" />
               Add Major
@@ -1943,26 +1943,26 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
           </form>
 
           <div className="relative mt-4">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#526075]" />
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#2E1320]" />
             <input
               type="text"
               value={majorSearch}
               onChange={(e) => setMajorSearch(e.target.value)}
               placeholder="Filter majors by name or degree level..."
-              className="w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#071324]"
+              className="w-full rounded-xl border border-[#141414]/30 bg-white py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#190C14]"
             />
           </div>
 
-          <div className="mt-4 max-h-[460px] overflow-y-auto rounded-xl border border-[#0B1F3A]/10 dark:border-white/10">
+          <div className="mt-4 max-h-[460px] overflow-y-auto rounded-xl border border-[#141414]/20 dark:border-white/10">
             <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 bg-[#FAF7F0] font-semibold uppercase tracking-wider text-[#526075] dark:bg-[#071324] dark:text-[#9CB0C9]">
+              <thead className="sticky top-0 bg-[#F5EE9D] font-semibold uppercase tracking-wider text-[#2E1320] dark:bg-[#190C14] dark:text-[#E3AFC6]">
                 <tr>
                   <th className="px-3.5 py-2.5">Major Name</th>
                   <th className="px-3.5 py-2.5">Degree Level</th>
                   <th className="px-3.5 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#0B1F3A]/10 dark:divide-white/10">
+              <tbody className="divide-y divide-[#141414]/15 dark:divide-white/10">
                 {filteredMajors.map((m) => {
                   const isEditing = editingMajorId === m.id;
                   const delKey = `del-major-${m.id}`;
@@ -1974,7 +1974,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             type="text"
                             value={editMajorName}
                             onChange={(e) => setEditMajorName(e.target.value)}
-                            className="w-full rounded border border-[#0B1F3A]/20 bg-white px-2.5 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                            className="w-full rounded border border-[#141414]/35 bg-white px-2.5 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                           />
                         ) : (
                           m.name
@@ -1985,7 +1985,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                           <select
                             value={editMajorDegree}
                             onChange={(e) => setEditMajorDegree(e.target.value)}
-                            className="rounded border border-[#0B1F3A]/20 bg-white px-2.5 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                            className="rounded border border-[#141414]/35 bg-white px-2.5 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                           >
                             {DEGREE_LEVEL_OPTIONS.map((lvl) => (
                               <option key={lvl} value={lvl}>
@@ -2003,14 +2003,14 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             <button
                               type="button"
                               onClick={() => void handleSaveMajorEdit(m.id)}
-                              className="rounded bg-[#0B1F3A] px-2.5 py-1 font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                              className="rounded bg-[#0B1F3A] px-2.5 py-1 font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                             >
                               Save
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingMajorId(null)}
-                              className="rounded border border-[#0B1F3A]/15 px-2.5 py-1"
+                              className="rounded border border-[#141414]/30 px-2.5 py-1"
                             >
                               Cancel
                             </button>
@@ -2041,7 +2041,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                 setEditMajorName(m.name);
                                 setEditMajorDegree(m.degreeLevel);
                               }}
-                              className="inline-flex items-center gap-1 rounded border border-[#0B1F3A]/15 px-2.5 py-1 hover:bg-[#FAF7F0] dark:border-white/15 dark:hover:bg-white/10"
+                              className="inline-flex items-center gap-1 rounded border border-[#141414]/30 px-2.5 py-1 hover:bg-[#F5EE9D] dark:border-white/15 dark:hover:bg-white/10"
                             >
                               <Pencil className="h-3 w-3" />
                               Edit
@@ -2070,20 +2070,20 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       {section === 'forms' && isAdmin && (
         <div className="space-y-5">
           {/* Autofill Rules Upgrade & Management */}
-          <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
+          <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                   Permanent &amp; Custom Offline Autofill Rules ({config.offlineFormRules.length})
                 </h2>
-                <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+                <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                   Enable, disable, upgrade instructions, add custom rules, or delete custom rules applied during Offline Form generation.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAddRule((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1F3A] px-3.5 py-2 text-xs font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1F3A] px-3.5 py-2 text-xs font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add Custom Rule
@@ -2093,7 +2093,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
             {showAddRule && (
               <form
                 onSubmit={handleAddRule}
-                className="mt-4 space-y-3 rounded-xl border border-[#C9A24B]/35 bg-[#FAF7F0]/75 p-4 dark:border-[#C9A24B]/25 dark:bg-[#071324]"
+                className="mt-4 space-y-3 rounded-xl border border-[#141414]/40 bg-white p-4 dark:border-[#EFE94E]/25 dark:bg-[#190C14]"
               >
                 <input
                   type="text"
@@ -2101,14 +2101,14 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   value={newRuleDraft.title}
                   onChange={(e) => setNewRuleDraft({ ...newRuleDraft, title: e.target.value })}
                   placeholder="Rule Title (e.g. Force Passport Uppercase)"
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs font-semibold dark:border-white/15 dark:bg-[#0E223D]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs font-semibold dark:border-white/15 dark:bg-[#2A1421]"
                 />
                 <input
                   type="text"
                   value={newRuleDraft.summary}
                   onChange={(e) => setNewRuleDraft({ ...newRuleDraft, summary: e.target.value })}
                   placeholder="Short description shown to staff..."
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#2A1421]"
                 />
                 <textarea
                   rows={2}
@@ -2117,12 +2117,12 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                     setNewRuleDraft({ ...newRuleDraft, customPromptRule: e.target.value })
                   }
                   placeholder="AI prompt rule instruction (optional)..."
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#2A1421]"
                 />
                 <div className="flex gap-2">
                   <button
                     type="submit"
-                    className="rounded-lg bg-[#0B1F3A] px-4 py-1.5 text-xs font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                    className="rounded-lg bg-[#0B1F3A] px-4 py-1.5 text-xs font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                   >
                     Save Custom Rule
                   </button>
@@ -2146,8 +2146,8 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                     key={rule.id}
                     className={`rounded-xl border p-3.5 transition ${
                       rule.enabled
-                        ? 'border-[#0B1F3A]/15 bg-[#FAF7F0]/60 dark:border-white/15 dark:bg-[#071324]'
-                        : 'border-[#0B1F3A]/10 bg-slate-100/70 opacity-70 dark:border-white/10 dark:bg-[#071324]/40'
+                        ? 'border-[#141414]/30 bg-white dark:border-white/15 dark:bg-[#190C14]'
+                        : 'border-[#141414]/20 bg-slate-100/70 opacity-70 dark:border-white/10 dark:bg-[#190C14]/40'
                     }`}
                   >
                     {isEditing ? (
@@ -2158,7 +2158,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                           onChange={(e) =>
                             setEditRuleDraft({ ...editRuleDraft, title: e.target.value })
                           }
-                          className="w-full rounded border bg-white px-2.5 py-1.5 text-xs font-semibold dark:border-white/20 dark:bg-[#0E223D]"
+                          className="w-full rounded border bg-white px-2.5 py-1.5 text-xs font-semibold dark:border-white/20 dark:bg-[#2A1421]"
                         />
                         <textarea
                           rows={2}
@@ -2166,7 +2166,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                           onChange={(e) =>
                             setEditRuleDraft({ ...editRuleDraft, summary: e.target.value })
                           }
-                          className="w-full rounded border bg-white px-2.5 py-1.5 text-xs dark:border-white/20 dark:bg-[#0E223D]"
+                          className="w-full rounded border bg-white px-2.5 py-1.5 text-xs dark:border-white/20 dark:bg-[#2A1421]"
                         />
                         <input
                           type="text"
@@ -2178,13 +2178,13 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             })
                           }
                           placeholder="Custom AI prompt rule..."
-                          className="w-full rounded border bg-white px-2.5 py-1.5 text-xs dark:border-white/20 dark:bg-[#0E223D]"
+                          className="w-full rounded border bg-white px-2.5 py-1.5 text-xs dark:border-white/20 dark:bg-[#2A1421]"
                         />
                         <div className="flex gap-2">
                           <button
                             type="button"
                             onClick={() => void handleSaveRuleEdit(rule.id)}
-                            className="rounded bg-[#0B1F3A] px-3 py-1 text-xs font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                            className="rounded bg-[#0B1F3A] px-3 py-1 text-xs font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                           >
                             Save Rule
                           </button>
@@ -2201,10 +2201,10 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       <div className="flex flex-col justify-between gap-2.5">
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <p className="text-xs font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                            <p className="text-xs font-bold text-[#141414] dark:text-[#FFF0F6]">
                               {rule.title}
                             </p>
-                            <p className="mt-1 text-[11px] leading-relaxed text-[#526075] dark:text-[#9CB0C9]">
+                            <p className="mt-1 text-[11px] leading-relaxed text-[#2E1320] dark:text-[#E3AFC6]">
                               {rule.summary}
                             </p>
                           </div>
@@ -2217,8 +2217,8 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                           />
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 border-t border-[#0B1F3A]/10 pt-2 text-[11px] dark:border-white/10">
-                          <span className="font-medium text-[#8B6615] dark:text-[#F3D283]">
+                        <div className="flex items-center justify-between gap-2 border-t border-[#141414]/20 pt-2 text-[11px] dark:border-white/10">
+                          <span className="font-medium text-[#141414] dark:text-[#F5EE9D]">
                             {rule.isBuiltIn ? 'Core Built-in Rule' : 'Custom Control Rule'}
                           </span>
                           <div className="flex items-center gap-1.5">
@@ -2232,7 +2232,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                   customPromptRule: rule.customPromptRule || '',
                                 });
                               }}
-                              className="inline-flex items-center gap-1 rounded border border-[#0B1F3A]/15 px-2 py-0.5 font-semibold hover:bg-white dark:border-white/15"
+                              className="inline-flex items-center gap-1 rounded border border-[#141414]/30 px-2 py-0.5 font-semibold hover:bg-white dark:border-white/15"
                             >
                               <Pencil className="h-3 w-3" />
                               Edit
@@ -2267,20 +2267,20 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
           </div>
 
           {/* Offline Form Templates Manager */}
-          <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
+          <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                   Uploaded Offline Form Templates ({offlineForms.length})
                 </h2>
-                <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+                <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                   Upload new forms, rename or reassign university &amp; fill prompts, re-run AI field detection, or delete templates.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowUploadForm((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1F3A] px-3.5 py-2 text-xs font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1F3A] px-3.5 py-2 text-xs font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Upload New Template
@@ -2290,7 +2290,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
             {showUploadForm && (
               <form
                 onSubmit={handleUploadOfflineForm}
-                className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#C9A24B]/35 bg-[#FAF7F0]/75 p-4 sm:grid-cols-2 dark:border-[#C9A24B]/25 dark:bg-[#071324]"
+                className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#141414]/40 bg-white p-4 sm:grid-cols-2 dark:border-[#EFE94E]/25 dark:bg-[#190C14]"
               >
                 <input
                   type="text"
@@ -2300,7 +2300,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                     setUploadFormMeta({ ...uploadFormMeta, universityName: e.target.value })
                   }
                   placeholder="University Name (e.g. Beihang University) *"
-                  className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                  className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#2A1421]"
                 />
                 <input
                   type="text"
@@ -2309,7 +2309,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                     setUploadFormMeta({ ...uploadFormMeta, formTitle: e.target.value })
                   }
                   placeholder="Form Title (auto from file if blank)"
-                  className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                  className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#2A1421]"
                 />
                 <input
                   type="text"
@@ -2318,14 +2318,14 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                     setUploadFormMeta({ ...uploadFormMeta, majorName: e.target.value })
                   }
                   placeholder="Major Scope (optional)"
-                  className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                  className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs dark:border-white/15 dark:bg-[#2A1421]"
                 />
                 <input
                   ref={formFileInputRef}
                   type="file"
                   accept=".docx,.pdf,.png,.jpg,.jpeg"
                   required
-                  className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                  className="rounded-lg border border-[#141414]/30 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#2A1421]"
                 />
                 <textarea
                   rows={2}
@@ -2334,13 +2334,13 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                     setUploadFormMeta({ ...uploadFormMeta, fillPrompt: e.target.value })
                   }
                   placeholder="Custom autofill instructions / rules for this form..."
-                  className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs sm:col-span-2 dark:border-white/15 dark:bg-[#0E223D]"
+                  className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs sm:col-span-2 dark:border-white/15 dark:bg-[#2A1421]"
                 />
                 <div className="flex gap-2 sm:col-span-2">
                   <button
                     type="submit"
                     disabled={busyKey === 'upload-form'}
-                    className="rounded-lg bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                    className="rounded-lg bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                   >
                     {busyKey === 'upload-form' ? 'Uploading & Analyzing...' : 'Upload & Analyze'}
                   </button>
@@ -2356,17 +2356,17 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
             )}
 
             <div className="relative mt-4">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#526075]" />
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#2E1320]" />
               <input
                 type="text"
                 value={formSearch}
                 onChange={(e) => setFormSearch(e.target.value)}
                 placeholder="Search offline forms by university, title, or filename..."
-                className="w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#071324]"
+                className="w-full rounded-xl border border-[#141414]/30 bg-white py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#190C14]"
               />
             </div>
 
-            <div className="mt-4 max-h-[460px] overflow-y-auto divide-y divide-[#0B1F3A]/10 rounded-xl border border-[#0B1F3A]/10 dark:divide-white/10 dark:border-white/10">
+            <div className="mt-4 max-h-[460px] overflow-y-auto divide-y divide-[#141414]/15 rounded-xl border border-[#141414]/20 dark:divide-white/10 dark:border-white/10">
               {filteredForms.map((f) => {
                 const isEditing = editingFormId === f.id;
                 const delKey = `del-form-${f.id}`;
@@ -2381,7 +2381,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             setEditFormDraft({ ...editFormDraft, universityName: e.target.value })
                           }
                           placeholder="University Name"
-                          className="rounded-lg border bg-white px-3 py-1.5 text-xs font-semibold dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border bg-white px-3 py-1.5 text-xs font-semibold dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <input
                           type="text"
@@ -2390,7 +2390,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             setEditFormDraft({ ...editFormDraft, formTitle: e.target.value })
                           }
                           placeholder="Form Title"
-                          className="rounded-lg border bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <input
                           type="text"
@@ -2399,7 +2399,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             setEditFormDraft({ ...editFormDraft, majorName: e.target.value })
                           }
                           placeholder="Major Scope"
-                          className="rounded-lg border bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border bg-white px-3 py-1.5 text-xs dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <textarea
                           rows={2}
@@ -2408,13 +2408,13 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             setEditFormDraft({ ...editFormDraft, fillPrompt: e.target.value })
                           }
                           placeholder="Custom autofill prompt..."
-                          className="rounded-lg border bg-white px-3 py-1.5 text-xs sm:col-span-3 dark:border-white/20 dark:bg-[#071324]"
+                          className="rounded-lg border bg-white px-3 py-1.5 text-xs sm:col-span-3 dark:border-white/20 dark:bg-[#190C14]"
                         />
                         <div className="flex gap-2 sm:col-span-3">
                           <button
                             type="button"
                             onClick={() => void handleSaveFormEdit(f.id)}
-                            className="rounded-lg bg-[#0B1F3A] px-3.5 py-1.5 text-xs font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                            className="rounded-lg bg-[#0B1F3A] px-3.5 py-1.5 text-xs font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                           >
                             Save Changes
                           </button>
@@ -2431,17 +2431,17 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-bold text-[#8B6615] dark:text-[#F3D283]">
+                            <span className="text-xs font-bold text-[#141414] dark:text-[#F5EE9D]">
                               {f.universityName}
                             </span>
-                            <span className="text-sm font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                            <span className="text-sm font-bold text-[#141414] dark:text-[#FFF0F6]">
                               {f.formTitle}
                             </span>
-                            <span className="font-mono-tabular rounded bg-[#FAF7F0] px-2 py-0.5 text-[11px] uppercase dark:bg-[#071324]">
+                            <span className="font-mono-tabular rounded bg-[#F5EE9D] px-2 py-0.5 text-[11px] uppercase dark:bg-[#190C14]">
                               {f.fileFormat} • {f.slots?.length || 0} slots
                             </span>
                           </div>
-                          <p className="mt-0.5 truncate text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                          <p className="mt-0.5 truncate text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                             {f.fileName}
                             {f.fillPrompt ? ` • Prompt: ${f.fillPrompt}` : ''}
                           </p>
@@ -2452,7 +2452,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             type="button"
                             disabled={busyKey === `reanalyze-form-${f.id}`}
                             onClick={() => void handleReanalyzeForm(f.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#C9A24B]/50 px-2.5 py-1.5 text-xs font-semibold text-[#8B6615] hover:bg-[#FAF7F0] dark:text-[#F3D283]"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#141414]/50 px-2.5 py-1.5 text-xs font-semibold text-[#141414] hover:bg-[#F5EE9D] dark:text-[#F5EE9D]"
                           >
                             <Sparkles className="h-3.5 w-3.5" />
                             Upgrade Slots
@@ -2468,7 +2468,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                 fillPrompt: f.fillPrompt || '',
                               });
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#0B1F3A]/15 px-2.5 py-1.5 text-xs font-semibold hover:bg-[#FAF7F0] dark:border-white/15"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#141414]/30 px-2.5 py-1.5 text-xs font-semibold hover:bg-[#F5EE9D] dark:border-white/15"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                             Edit
@@ -2513,10 +2513,10 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
 
       {/* SECTION 5: SCHOLARO DURATION CACHE */}
       {section === 'durations' && (
-        <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
+        <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
           <div className="flex items-center gap-2">
-            <Globe2 className="h-5 w-5 text-[#C9A24B]" />
-            <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+            <Globe2 className="h-5 w-5 text-[#141414]" />
+            <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
               Scholaro Country Duration Cache ({durations.length})
             </h2>
           </div>
@@ -2524,14 +2524,14 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
           {isAdmin && (
             <form
               onSubmit={handleSaveDurationRule}
-              className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0]/70 p-4 md:grid-cols-12 dark:border-white/10 dark:bg-[#071324]"
+              className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#141414]/20 bg-white p-4 md:grid-cols-12 dark:border-white/10 dark:bg-[#190C14]"
             >
               <input
                 type="text"
                 value={countryKey}
                 onChange={(e) => setCountryKey(e.target.value)}
                 placeholder="Country (e.g. thailand)"
-                className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs md:col-span-3 dark:border-white/15 dark:bg-[#0E223D]"
+                className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs md:col-span-3 dark:border-white/15 dark:bg-[#2A1421]"
               />
               <select
                 value={levelKey}
@@ -2540,7 +2540,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                     e.target.value as 'junior_high' | 'senior_high' | 'bachelor' | 'master'
                   )
                 }
-                className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs md:col-span-2 dark:border-white/15 dark:bg-[#0E223D]"
+                className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs md:col-span-2 dark:border-white/15 dark:bg-[#2A1421]"
               >
                 <option value="junior_high">Junior High</option>
                 <option value="senior_high">Senior High</option>
@@ -2553,19 +2553,19 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                 max={10}
                 value={durationYears}
                 onChange={(e) => setDurationYears(Number(e.target.value))}
-                className="font-mono-tabular rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs md:col-span-2 dark:border-white/15 dark:bg-[#0E223D]"
+                className="font-mono-tabular rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs md:col-span-2 dark:border-white/15 dark:bg-[#2A1421]"
               />
               <input
                 type="text"
                 value={durNotes}
                 onChange={(e) => setDurNotes(e.target.value)}
                 placeholder="Scholaro system note..."
-                className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs md:col-span-3 dark:border-white/15 dark:bg-[#0E223D]"
+                className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs md:col-span-3 dark:border-white/15 dark:bg-[#2A1421]"
               />
               <button
                 type="submit"
                 disabled={busyKey === 'add-duration'}
-                className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white md:col-span-2 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white md:col-span-2 dark:bg-[#FF8EB4] dark:text-[#141414]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Save Rule
@@ -2574,19 +2574,19 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
           )}
 
           <div className="relative mt-4">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#526075]" />
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#2E1320]" />
             <input
               type="text"
               value={durSearch}
               onChange={(e) => setDurSearch(e.target.value)}
               placeholder="Search country, level, or notes..."
-              className="w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#071324]"
+              className="w-full rounded-xl border border-[#141414]/30 bg-white py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#190C14]"
             />
           </div>
 
-          <div className="mt-4 max-h-96 overflow-y-auto rounded-xl border border-[#0B1F3A]/10 dark:border-white/10">
+          <div className="mt-4 max-h-96 overflow-y-auto rounded-xl border border-[#141414]/20 dark:border-white/10">
             <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 bg-[#FAF7F0] font-semibold uppercase tracking-wider text-[#526075] dark:bg-[#071324] dark:text-[#9CB0C9]">
+              <thead className="sticky top-0 bg-[#F5EE9D] font-semibold uppercase tracking-wider text-[#2E1320] dark:bg-[#190C14] dark:text-[#E3AFC6]">
                 <tr>
                   <th className="px-3 py-2.5">Country</th>
                   <th className="px-3 py-2.5">Level</th>
@@ -2596,7 +2596,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   {isAdmin && <th className="px-3 py-2.5 text-right">Actions</th>}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#0B1F3A]/10 dark:divide-white/10">
+              <tbody className="divide-y divide-[#141414]/15 dark:divide-white/10">
                 {filteredDurations.map((d) => {
                   const isEditing = editingDurId === d.id;
                   const delKey = `del-dur-${d.id}`;
@@ -2604,7 +2604,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                     <tr key={d.id}>
                       <td className="px-3 py-2 font-semibold capitalize">{d.countryKey}</td>
                       <td className="px-3 py-2">{d.levelKey.replace('_', ' ')}</td>
-                      <td className="font-mono-tabular px-3 py-2 font-bold text-[#9A7422] dark:text-[#D4AF5A]">
+                      <td className="font-mono-tabular px-3 py-2 font-bold text-[#8F1245] dark:text-[#EFE94E]">
                         {isEditing ? (
                           <input
                             type="number"
@@ -2617,14 +2617,14 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                 durationYears: Number(e.target.value) || 1,
                               })
                             }
-                            className="w-16 rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                            className="w-16 rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                           />
                         ) : (
                           `${d.durationYears} yrs`
                         )}
                       </td>
                       <td className="px-3 py-2">{d.source}</td>
-                      <td className="px-3 py-2 text-[#526075] dark:text-[#9CB0C9]">
+                      <td className="px-3 py-2 text-[#2E1320] dark:text-[#E3AFC6]">
                         {isEditing ? (
                           <input
                             type="text"
@@ -2632,7 +2632,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             onChange={(e) =>
                               setEditDurDraft({ ...editDurDraft, notes: e.target.value })
                             }
-                            className="w-full rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                            className="w-full rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                           />
                         ) : (
                           d.notes
@@ -2645,7 +2645,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                               <button
                                 type="button"
                                 onClick={() => void handleUpdateDurationRow(d)}
-                                className="rounded bg-[#0B1F3A] px-2 py-1 font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                                className="rounded bg-[#0B1F3A] px-2 py-1 font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                               >
                                 Save
                               </button>
@@ -2685,7 +2685,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                     notes: d.notes || '',
                                   });
                                 }}
-                                className="rounded border border-[#0B1F3A]/15 px-2 py-1 hover:bg-[#FAF7F0] dark:border-white/15"
+                                className="rounded border border-[#141414]/30 px-2 py-1 hover:bg-[#F5EE9D] dark:border-white/15"
                               >
                                 Edit
                               </button>
@@ -2711,13 +2711,13 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
 
       {/* SECTION 6: STUDENTS & PORTFOLIOS MANAGER */}
       {section === 'students' && isAdmin && (
-        <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
+        <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+              <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                 Student Portfolios Quick Control ({students.length})
               </h2>
-              <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+              <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                 Quickly edit core identity fields, batch-select portfolios, or cleanly remove student records &amp; stored files.
               </p>
             </div>
@@ -2758,19 +2758,19 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
           </div>
 
           <div className="relative mt-4">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#526075]" />
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#2E1320]" />
             <input
               type="text"
               value={studentSearch}
               onChange={(e) => setStudentSearch(e.target.value)}
               placeholder="Search student name, passport number, nationality, or email..."
-              className="w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#071324]"
+              className="w-full rounded-xl border border-[#141414]/30 bg-white py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#190C14]"
             />
           </div>
 
-          <div className="mt-4 max-h-[500px] overflow-y-auto rounded-xl border border-[#0B1F3A]/10 dark:border-white/10">
+          <div className="mt-4 max-h-[500px] overflow-y-auto rounded-xl border border-[#141414]/20 dark:border-white/10">
             <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 bg-[#FAF7F0] font-semibold uppercase tracking-wider text-[#526075] dark:bg-[#071324] dark:text-[#9CB0C9]">
+              <thead className="sticky top-0 bg-[#F5EE9D] font-semibold uppercase tracking-wider text-[#2E1320] dark:bg-[#190C14] dark:text-[#E3AFC6]">
                 <tr>
                   <th className="px-3 py-2.5 w-8">
                     <input
@@ -2795,7 +2795,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   <th className="px-3 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#0B1F3A]/10 dark:divide-white/10">
+              <tbody className="divide-y divide-[#141414]/15 dark:divide-white/10">
                 {filteredStudents.map((s) => {
                   const isEditing = editingStudentId === s.id;
                   const delKey = `del-stud-${s.id}`;
@@ -2822,7 +2822,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             onChange={(e) =>
                               setEditStudentDraft({ ...editStudentDraft, fullName: e.target.value })
                             }
-                            className="w-full rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                            className="w-full rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                           />
                         ) : (
                           s.fullName
@@ -2839,7 +2839,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                 passportNumber: e.target.value,
                               })
                             }
-                            className="w-28 rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                            className="w-28 rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                           />
                         ) : (
                           s.passportNumber || '—'
@@ -2856,7 +2856,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                 nationality: e.target.value,
                               })
                             }
-                            className="w-24 rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                            className="w-24 rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                           />
                         ) : (
                           s.nationality || '—'
@@ -2872,7 +2872,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                 setEditStudentDraft({ ...editStudentDraft, email: e.target.value })
                               }
                               placeholder="Email"
-                              className="w-full rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                              className="w-full rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                             />
                             <input
                               type="text"
@@ -2881,13 +2881,13 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                 setEditStudentDraft({ ...editStudentDraft, phone: e.target.value })
                               }
                               placeholder="Phone"
-                              className="w-full rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                              className="w-full rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                             />
                           </div>
                         ) : (
                           <div>
                             <p className="truncate">{s.email || '—'}</p>
-                            <p className="font-mono-tabular text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                            <p className="font-mono-tabular text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                               {s.phone || '—'}
                             </p>
                           </div>
@@ -2899,7 +2899,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                             <button
                               type="button"
                               onClick={() => void handleSaveStudentQuickEdit(s.id)}
-                              className="rounded bg-[#0B1F3A] px-2.5 py-1 font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                              className="rounded bg-[#0B1F3A] px-2.5 py-1 font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                             >
                               Save
                             </button>
@@ -2942,7 +2942,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                   phone: s.phone || '',
                                 });
                               }}
-                              className="rounded border border-[#0B1F3A]/15 px-2.5 py-1 hover:bg-[#FAF7F0] dark:border-white/15"
+                              className="rounded border border-[#141414]/30 px-2.5 py-1 hover:bg-[#F5EE9D] dark:border-white/15"
                             >
                               Edit
                             </button>
@@ -2969,23 +2969,23 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       {section === 'access' && (
         <div className="space-y-5">
           {/* Chrome Extension Box */}
-          <div className="rounded-2xl border border-[#C9A24B]/40 bg-[#0B1F3A] p-5 text-[#FAF7F0] shadow-sm">
+          <div className="rounded-2xl border-2 border-[#141414] bg-white p-5 text-[#141414] shadow-[4px_4px_0_#141414]">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div>
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#C9A24B]">
-                  <KeyRound className="h-4 w-4" />
+                <div className="inline-flex items-center gap-2 rounded-md border border-[#141414] bg-[#EFE94E] px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider text-[#141414]">
+                  <KeyRound className="h-3.5 w-3.5" />
                   Phase-2 Chrome Extension Autofill API
                 </div>
-                <p className="mt-1 text-xs text-slate-300">
-                  Endpoints <code className="font-mono-tabular">GET /api/students/:id/autofill-profile</code> and{' '}
-                  <code className="font-mono-tabular">GET /api/applications/:id</code> accept short-lived 15-minute extension Bearer tokens.
+                <p className="mt-1.5 text-xs font-medium text-[#2E1320]">
+                  Endpoints <code className="font-mono-tabular font-bold">GET /api/students/:id/autofill-profile</code> and{' '}
+                  <code className="font-mono-tabular font-bold">GET /api/applications/:id</code> accept short-lived 15-minute extension Bearer tokens.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void downloadCrmExtensionZip(getFreshToken)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#C9A24B]/60 bg-[#C9A24B]/15 px-3.5 py-2 text-xs font-semibold text-[#F3D283] hover:bg-[#C9A24B]/25"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border-2 border-[#141414] bg-white px-3.5 py-2 text-xs font-semibold text-[#141414] hover:bg-[#FEF9D7]"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Download Extension (.zip)
@@ -2994,7 +2994,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   type="button"
                   disabled={busyKey === 'mint-token'}
                   onClick={handleMintExtensionToken}
-                  className="shrink-0 rounded-lg bg-[#C9A24B] px-4 py-2 text-xs font-semibold text-[#0B1F3A] hover:bg-[#d8b460]"
+                  className="shrink-0 rounded-lg border-2 border-[#141414] bg-[#EFE94E] px-4 py-2 text-xs font-bold text-[#141414] hover:bg-[#e5df38]"
                 >
                   Generate 15-Min Token
                 </button>
@@ -3002,15 +3002,15 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
             </div>
 
             {extToken && (
-              <div className="mt-4 flex items-center justify-between gap-2 rounded-lg bg-white/10 p-3 text-xs">
-                <code className="font-mono-tabular truncate">{extToken}</code>
+              <div className="mt-4 flex items-center justify-between gap-2 rounded-lg border border-[#141414] bg-white p-3 text-xs text-[#141414]">
+                <code className="font-mono-tabular truncate font-semibold">{extToken}</code>
                 <button
                   type="button"
                   onClick={() => {
                     void navigator.clipboard?.writeText(extToken);
                     onNotify('Extension token copied.', 'info');
                   }}
-                  className="inline-flex shrink-0 items-center gap-1 rounded bg-white/15 px-2.5 py-1 text-xs hover:bg-white/25"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#141414] bg-[#F5EE9D] px-2.5 py-1 text-xs font-bold text-[#141414] hover:bg-[#EFE94E]"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   Copy
@@ -3021,17 +3021,17 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
 
           {/* Staff Users & Roles (Admin Only) */}
           {isAdmin && (
-            <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
+            <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
               <div className="flex items-center gap-2">
-                <UserCheck className="h-5 w-5 text-[#C9A24B]" />
-                <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                <UserCheck className="h-5 w-5 text-[#141414]" />
+                <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                   Staff Accounts &amp; Role Permissions ({staffUsers.length})
                 </h2>
               </div>
 
               <form
                 onSubmit={handleAddStaffUser}
-                className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0]/70 p-4 sm:grid-cols-12 dark:border-white/10 dark:bg-[#071324]"
+                className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-[#141414]/20 bg-white p-4 sm:grid-cols-12 dark:border-white/10 dark:bg-[#190C14]"
               >
                 <input
                   type="email"
@@ -3039,7 +3039,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   value={newStaff.email}
                   onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })}
                   placeholder="Staff Google Email *"
-                  className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs sm:col-span-5 dark:border-white/15 dark:bg-[#0E223D]"
+                  className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs sm:col-span-5 dark:border-white/15 dark:bg-[#2A1421]"
                 />
                 <input
                   type="text"
@@ -3047,7 +3047,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   value={newStaff.displayName}
                   onChange={(e) => setNewStaff({ ...newStaff, displayName: e.target.value })}
                   placeholder="Display Name *"
-                  className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs sm:col-span-3 dark:border-white/15 dark:bg-[#0E223D]"
+                  className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs sm:col-span-3 dark:border-white/15 dark:bg-[#2A1421]"
                 />
                 <select
                   value={newStaff.role}
@@ -3057,7 +3057,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       role: e.target.value === 'admin' ? 'admin' : 'staff',
                     })
                   }
-                  className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs sm:col-span-2 dark:border-white/15 dark:bg-[#0E223D]"
+                  className="rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs sm:col-span-2 dark:border-white/15 dark:bg-[#2A1421]"
                 >
                   <option value="staff">Staff</option>
                   <option value="admin">Admin</option>
@@ -3065,16 +3065,16 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                 <button
                   type="submit"
                   disabled={busyKey === 'add-staff'}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white sm:col-span-2 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white sm:col-span-2 dark:bg-[#FF8EB4] dark:text-[#141414]"
                 >
                   <UserPlus className="h-3.5 w-3.5" />
                   Add User
                 </button>
               </form>
 
-              <div className="mt-4 overflow-x-auto rounded-xl border border-[#0B1F3A]/10 dark:border-white/10">
+              <div className="mt-4 overflow-x-auto rounded-xl border border-[#141414]/20 dark:border-white/10">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-[#FAF7F0] font-semibold uppercase tracking-wider text-[#526075] dark:bg-[#071324] dark:text-[#9CB0C9]">
+                  <thead className="bg-[#F5EE9D] font-semibold uppercase tracking-wider text-[#2E1320] dark:bg-[#190C14] dark:text-[#E3AFC6]">
                     <tr>
                       <th className="px-3.5 py-2.5">Display Name</th>
                       <th className="px-3.5 py-2.5">Email</th>
@@ -3082,7 +3082,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                       <th className="px-3.5 py-2.5 text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#0B1F3A]/10 dark:divide-white/10">
+                  <tbody className="divide-y divide-[#141414]/15 dark:divide-white/10">
                     {staffUsers.map((u) => {
                       const isEditing = editingStaffId === u.id;
                       const delKey = `del-staff-${u.id}`;
@@ -3099,7 +3099,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                     displayName: e.target.value,
                                   })
                                 }
-                                className="rounded border bg-white px-2.5 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                                className="rounded border bg-white px-2.5 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                               />
                             ) : (
                               u.displayName
@@ -3116,7 +3116,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                     role: e.target.value === 'admin' ? 'admin' : 'staff',
                                   })
                                 }
-                                className="rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#071324]"
+                                className="rounded border bg-white px-2 py-1 text-xs dark:border-white/20 dark:bg-[#190C14]"
                               >
                                 <option value="staff">Staff</option>
                                 <option value="admin">Admin</option>
@@ -3125,8 +3125,8 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                               <span
                                 className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase ${
                                   u.role === 'admin'
-                                    ? 'bg-[#0B1F3A] text-[#F3D283]'
-                                    : 'bg-[#FAF7F0] text-[#526075] dark:bg-[#071324] dark:text-[#9CB0C9]'
+                                    ? 'bg-[#0B1F3A] text-[#F5EE9D]'
+                                    : 'bg-[#F5EE9D] text-[#2E1320] dark:bg-[#190C14] dark:text-[#E3AFC6]'
                                 }`}
                               >
                                 {u.role}
@@ -3139,7 +3139,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                 <button
                                   type="button"
                                   onClick={() => void handleSaveStaffEdit(u.id)}
-                                  className="rounded bg-[#0B1F3A] px-2.5 py-1 font-semibold text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                                  className="rounded bg-[#0B1F3A] px-2.5 py-1 font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                                 >
                                   Save
                                 </button>
@@ -3179,7 +3179,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                                       role: u.role,
                                     });
                                   }}
-                                  className="rounded border border-[#0B1F3A]/15 px-2.5 py-1 hover:bg-[#FAF7F0] dark:border-white/15"
+                                  className="rounded border border-[#141414]/30 px-2.5 py-1 hover:bg-[#F5EE9D] dark:border-white/15"
                                 >
                                   Edit Role
                                 </button>
@@ -3204,11 +3204,11 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
 
           {/* Security & Compliance Audit Log (Admin Only) */}
           {isAdmin && (
-            <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
+            <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <ShieldCheck className="h-5 w-5 text-[#C9A24B]" />
-                  <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <ShieldCheck className="h-5 w-5 text-[#141414]" />
+                  <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                     Security &amp; Compliance Audit Log ({auditLogs.length})
                   </h2>
                 </div>
@@ -3245,26 +3245,26 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
               </div>
 
               <div className="relative mt-3">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#526075]" />
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#2E1320]" />
                 <input
                   type="text"
                   value={logSearch}
                   onChange={(e) => setLogSearch(e.target.value)}
                   placeholder="Filter audit logs by action, actor email, or details..."
-                  className="w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-xl border border-[#141414]/30 bg-white py-2 pl-9 pr-3 text-xs dark:border-white/15 dark:bg-[#190C14]"
                 />
               </div>
 
-              <div className="mt-3 max-h-80 overflow-y-auto divide-y divide-[#0B1F3A]/10 text-xs dark:divide-white/10">
+              <div className="mt-3 max-h-80 overflow-y-auto divide-y divide-[#141414]/15 text-xs dark:divide-white/10">
                 {filteredLogs.map((log) => (
                   <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                     <div className="min-w-0 flex-1">
-                      <span className="font-mono-tabular mr-2 rounded bg-[#FAF7F0] px-2 py-0.5 font-semibold dark:bg-[#071324]">
+                      <span className="font-mono-tabular mr-2 rounded bg-[#F5EE9D] px-2 py-0.5 font-semibold dark:bg-[#190C14]">
                         {log.action}
                       </span>
                       <span>{log.details}</span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2 text-[#526075] dark:text-[#9CB0C9]">
+                    <div className="flex shrink-0 items-center gap-2 text-[#2E1320] dark:text-[#E3AFC6]">
                       <span>
                         {log.actorEmail} • {new Date(log.createdAt).toLocaleString()}
                       </span>

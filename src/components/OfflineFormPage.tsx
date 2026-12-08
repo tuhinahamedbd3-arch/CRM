@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -9,7 +9,9 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Eye,
   FileCheck2,
+  FileText,
   FolderOpen,
   Globe,
   Loader2,
@@ -26,12 +28,16 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
-import { convertFilledBundleBlobToWord } from '../utils/pdfToDocx';
+import {
+  convertFilledBundleBlobToWord,
+  renderPdfBytesToPreviewImages,
+} from '../utils/pdfToDocx';
 import { downloadCrmExtensionZip } from '../utils/portalUrl';
 import {
   DEFAULT_CRM_CONTROL_CONFIG,
   type ApplicationStatus,
   type CrmControlConfig,
+  type DocxFormBlock,
   type MajorItem,
   type OfflineFormTemplate,
   type OfflineRuleConfigItem,
@@ -93,7 +99,7 @@ function getFileFormatLabel(fileName: string): string {
 const STATUS_BADGE: Record<ApplicationStatus, string> = {
   Draft: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
   Applied: 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200',
-  Offer: 'bg-[#C9A24B]/20 text-[#8B6615] dark:bg-[#C9A24B]/25 dark:text-[#F3D283]',
+  Offer: 'bg-[#EFE94E] text-[#141414] border border-[#141414]/40 dark:bg-[#EFE94E]/20 dark:text-[#F5EE9D]',
   Rejected: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200',
 };
 
@@ -164,6 +170,33 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [reAnalyzingForms, setReAnalyzingForms] = useState(false);
   const [downloadFormat, setDownloadFormat] = useState<'docx' | 'pdf'>('docx');
+
+  // Instant Saved Form Preview Modal State
+  const [previewBundle, setPreviewBundle] = useState<UniversityBundle | null>(null);
+  const [previewFormId, setPreviewFormId] = useState<number | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [downloadingOriginalId, setDownloadingOriginalId] = useState<number | null>(null);
+  const [previewDataByFormId, setPreviewDataByFormId] = useState<
+    Record<
+      number,
+      {
+        docxBlocks?: DocxFormBlock[];
+        pdfPages?: string[];
+        imageUrl?: string;
+      }
+    >
+  >({});
+  const previewObjectUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    const urls = previewObjectUrlsRef.current;
+    return () => {
+      for (const u of urls) {
+        URL.revokeObjectURL(u);
+      }
+    };
+  }, []);
 
   const syncExtensionConnection = useCallback(async () => {
     try {
@@ -377,6 +410,118 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
     setUploadedPhotoBase64('');
     setUploadedPhotoName('');
     setConfirmDeleteId(null);
+  };
+
+  const loadFormPreview = useCallback(
+    async (form: OfflineFormTemplate) => {
+      setPreviewError('');
+      if (previewDataByFormId[form.id]) {
+        return;
+      }
+      setPreviewLoading(true);
+      try {
+        if (form.fileFormat === 'docx') {
+          let blocks = form.docxBlocks;
+          if (!blocks) {
+            const resp = await apiFetch<{ form: OfflineFormTemplate }>(
+              `/api/offline-forms/${form.id}`
+            );
+            blocks = resp.form?.docxBlocks || [];
+          }
+          setPreviewDataByFormId((prev) => ({
+            ...prev,
+            [form.id]: { docxBlocks: blocks },
+          }));
+        } else {
+          const token = await getFreshToken();
+          const resp = await fetch(form.fileUrl, {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          if (!resp.ok) {
+            throw new Error(`Unable to fetch saved form (${resp.status}).`);
+          }
+          if (form.fileFormat === 'pdf') {
+            const buf = await resp.arrayBuffer();
+            const pdfPages = await renderPdfBytesToPreviewImages(buf);
+            setPreviewDataByFormId((prev) => ({
+              ...prev,
+              [form.id]: { pdfPages },
+            }));
+          } else {
+            const blob = await resp.blob();
+            const imageUrl = URL.createObjectURL(blob);
+            previewObjectUrlsRef.current.push(imageUrl);
+            setPreviewDataByFormId((prev) => ({
+              ...prev,
+              [form.id]: { imageUrl },
+            }));
+          }
+        }
+      } catch (err) {
+        setPreviewError(
+          err instanceof Error ? err.message : 'Unable to load form preview.'
+        );
+      } finally {
+        setPreviewLoading(false);
+      }
+    },
+    [apiFetch, getFreshToken, previewDataByFormId]
+  );
+
+  const openPreviewModal = useCallback(
+    (bundle: UniversityBundle, targetFormId?: number) => {
+      const targetForm =
+        (targetFormId ? bundle.forms.find((f) => f.id === targetFormId) : null) ||
+        bundle.forms[0];
+      if (!targetForm) return;
+      setPreviewBundle(bundle);
+      setPreviewFormId(targetForm.id);
+      void loadFormPreview(targetForm);
+    },
+    [loadFormPreview]
+  );
+
+  const switchPreviewForm = useCallback(
+    (form: OfflineFormTemplate) => {
+      setPreviewFormId(form.id);
+      void loadFormPreview(form);
+    },
+    [loadFormPreview]
+  );
+
+  const closePreviewModal = () => {
+    setPreviewBundle(null);
+    setPreviewFormId(null);
+    setPreviewError('');
+  };
+
+  const handleDownloadOriginalTemplate = async (form: OfflineFormTemplate) => {
+    setDownloadingOriginalId(form.id);
+    try {
+      const token = await getFreshToken();
+      const resp = await fetch(form.fileUrl, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!resp.ok) {
+        throw new Error(`Download failed (${resp.status})`);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = form.fileName || `${form.formTitle}.${form.fileFormat}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Failed to download template.',
+        'error'
+      );
+    } finally {
+      setDownloadingOriginalId(null);
+    }
   };
 
   const handleSourceSwitch = (nextSource: FillSourceTab) => {
@@ -1018,13 +1163,13 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C9A24B]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#141414]">
             University Document Templates
           </p>
-          <h1 className="font-serif-display text-2xl font-bold text-[#0B1F3A] sm:text-3xl dark:text-[#FAF7F0]">
+          <h1 className="font-serif-display text-2xl font-bold text-[#141414] sm:text-3xl dark:text-[#FFF0F6]">
             Offline Application Forms
           </h1>
-          <p className="mt-1 text-sm text-[#526075] dark:text-[#9CB0C9]">
+          <p className="mt-1 text-sm text-[#2E1320] dark:text-[#E3AFC6]">
             Select any university and click <strong>Fill Now</strong> to fill its application forms from an <strong>Existing File</strong> or a <strong>Portal File</strong>.
           </p>
         </div>
@@ -1033,9 +1178,9 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
           <button
             type="button"
             onClick={() => setShowSavedRules((v) => !v)}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#C9A24B]/45 bg-[#FAF7F0] px-3.5 py-2 text-xs font-semibold text-[#8B6615] transition hover:border-[#C9A24B] dark:border-[#C9A24B]/35 dark:bg-[#0E223D] dark:text-[#F3D283]"
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#141414]/45 bg-[#F5EE9D] px-3.5 py-2 text-xs font-semibold text-[#141414] transition hover:border-[#141414] dark:border-[#FF8EB4]/45 dark:bg-[#2A1421] dark:text-[#F5EE9D]"
           >
-            <ShieldCheck className="h-4 w-4 text-[#C9A24B]" />
+            <ShieldCheck className="h-4 w-4 text-[#141414]" />
             <span>Saved Rules ({savedRules.filter((r) => r.enabled).length})</span>
             {showSavedRules ? (
               <ChevronUp className="h-3.5 w-3.5" />
@@ -1050,7 +1195,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
             className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold shadow-xs transition ${
               editMode
                 ? 'border-red-600 bg-red-600 text-white hover:bg-red-700'
-                : 'border-[#0B1F3A]/20 bg-white text-[#0B1F3A] hover:border-[#C9A24B] hover:bg-[#FAF7F0] dark:border-white/20 dark:bg-[#0E223D] dark:text-[#FAF7F0] dark:hover:border-[#C9A24B]'
+                : 'border-[#141414]/35 bg-white text-[#141414] hover:border-[#141414] hover:bg-[#F5EE9D] dark:border-white/20 dark:bg-[#2A1421] dark:text-[#FFF0F6] dark:hover:border-[#EFE94E]'
             }`}
           >
             {editMode ? <Check className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
@@ -1060,7 +1205,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
           <button
             type="button"
             onClick={() => setUploadOpen((v) => !v)}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0B1F3A] px-4 py-2.5 text-sm font-semibold text-[#FAF7F0] shadow-sm transition hover:bg-[#16345d] dark:bg-[#C9A24B] dark:text-[#0B1F3A] dark:hover:bg-[#d8b45f]"
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border-2 border-[#141414] bg-white px-4 py-2.5 text-sm font-semibold text-[#141414] shadow-[2px_2px_0_#141414] transition hover:bg-[#FEF9D7] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414] dark:hover:bg-[#ff9ec0]"
           >
             <Plus className="h-4 w-4" />
             <span>Upload University Forms</span>
@@ -1069,18 +1214,18 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       </div>
 
       {showSavedRules && (
-        <div className="rounded-2xl border border-[#C9A24B]/40 bg-white p-4 shadow-xs dark:border-[#C9A24B]/30 dark:bg-[#0E223D]">
+        <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-4 dark:border-[#FF8EB4]/40 dark:bg-[#2A1421]">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-[#C9A24B]" />
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[#0B1F3A] dark:text-[#FAF7F0]">
+              <ShieldCheck className="h-4 w-4 text-[#141414]" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#141414] dark:text-[#FFF0F6]">
                 Permanent &amp; Control Panel Offline Form Rules — Active on Form Generation
               </h2>
             </div>
             <button
               type="button"
               onClick={() => setShowSavedRules(false)}
-              className="rounded-lg p-1 text-[#526075] hover:bg-[#FAF7F0] dark:text-[#9CB0C9] dark:hover:bg-white/10"
+              className="rounded-lg p-1 text-[#2E1320] hover:bg-[#F5EE9D] dark:text-[#E3AFC6] dark:hover:bg-white/10"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1091,12 +1236,12 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
               .map((rule, idx) => (
                 <div
                   key={rule.id}
-                  className="rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0]/70 p-3 dark:border-white/10 dark:bg-[#071324]"
+                  className="rounded-xl border border-[#141414]/20 bg-white p-3 dark:border-white/10 dark:bg-[#190C14]"
                 >
-                  <p className="text-xs font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <p className="text-xs font-bold text-[#141414] dark:text-[#FFF0F6]">
                     {idx + 1}. {rule.title}
                   </p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-[#526075] dark:text-[#9CB0C9]">
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#2E1320] dark:text-[#E3AFC6]">
                     {rule.summary}
                   </p>
                 </div>
@@ -1123,7 +1268,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
               <button
                 type="button"
                 onClick={toggleSelectAllVisibleForms}
-                className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-50 dark:border-red-500/40 dark:bg-[#0E223D] dark:text-red-200"
+                className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-50 dark:border-red-500/40 dark:bg-[#2A1421] dark:text-red-200"
               >
                 {allVisibleFormIds.every((id) => selectedFormIdsForBulkDelete.includes(id))
                   ? 'Clear Selection'
@@ -1133,7 +1278,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
 
             {selectedFormIdsForBulkDelete.length > 0 &&
               (confirmBulkDeleteForms ? (
-                <div className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 ring-1 ring-red-300 dark:bg-[#0E223D] dark:ring-red-500/40">
+                <div className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 ring-1 ring-red-300 dark:bg-[#2A1421] dark:ring-red-500/40">
                   <span className="font-bold text-red-700 dark:text-red-300">
                     Delete {selectedFormIdsForBulkDelete.length} form
                     {selectedFormIdsForBulkDelete.length === 1 ? '' : 's'}?
@@ -1170,7 +1315,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
             <button
               type="button"
               onClick={toggleEditMode}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-[#0E223D] dark:text-slate-200"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-[#2A1421] dark:text-slate-200"
             >
               <X className="h-3.5 w-3.5" />
               <span>Done</span>
@@ -1183,16 +1328,16 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       {uploadOpen && (
         <form
           onSubmit={handleUploadSubmit}
-          className="rounded-2xl border border-[#C9A24B]/40 bg-white p-5 shadow-md dark:border-[#C9A24B]/30 dark:bg-[#0E223D]"
+          className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-[#FF8EB4]/40 dark:bg-[#2A1421]"
         >
           <div className="mb-4 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <Upload className="h-5 w-5 text-[#C9A24B]" />
+              <Upload className="h-5 w-5 text-[#141414]" />
               <div>
-                <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                   Add University Offline Forms
                 </h2>
-                <p className="text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                <p className="text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                   Select one or multiple forms for this university and upload them together as a pack.
                 </p>
               </div>
@@ -1200,7 +1345,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
             <button
               type="button"
               onClick={() => setUploadOpen(false)}
-              className="rounded-lg p-1.5 text-[#526075] hover:bg-[#FAF7F0] dark:text-[#9CB0C9] dark:hover:bg-white/10"
+              className="rounded-lg p-1.5 text-[#2E1320] hover:bg-[#F5EE9D] dark:text-[#E3AFC6] dark:hover:bg-white/10"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1210,13 +1355,13 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
             {/* University Selector + Add New University */}
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <label className="block text-xs font-semibold uppercase tracking-wide text-[#526075] dark:text-[#9CB0C9]">
+                <label className="block text-xs font-semibold uppercase tracking-wide text-[#2E1320] dark:text-[#E3AFC6]">
                   Select University
                 </label>
                 <button
                   type="button"
                   onClick={() => setShowQuickAddUni((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-md bg-[#C9A24B]/15 px-2 py-0.5 text-[11px] font-bold text-[#8B6615] transition hover:bg-[#C9A24B]/30 dark:text-[#F3D283]"
+                  className="inline-flex items-center gap-1 rounded-md bg-[#F5EE9D] px-2 py-0.5 text-[11px] font-bold text-[#141414] transition hover:bg-[#EFE94E]/30 dark:text-[#F5EE9D]"
                 >
                   <Plus className="h-3 w-3" />
                   <span>{showQuickAddUni ? 'Close' : 'Add New University'}</span>
@@ -1228,7 +1373,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                   setUploadUniId(e.target.value);
                   if (e.target.value) setUploadCustomUni('');
                 }}
-                className="w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0] px-3 py-2.5 text-sm text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#071324] dark:text-[#FAF7F0]"
+                className="w-full rounded-xl border border-[#141414]/30 bg-white px-3 py-2.5 text-sm text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#190C14] dark:text-[#FFF0F6]"
               >
                 <option value="">-- Choose from CRM or type custom --</option>
                 {universities.map((u) => (
@@ -1245,12 +1390,12 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                   if (e.target.value) setUploadUniId('');
                 }}
                 placeholder="Or type custom university name (auto-saved)..."
-                className="mt-2 w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0] px-3 py-2 text-sm text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#071324] dark:text-[#FAF7F0]"
+                className="mt-2 w-full rounded-xl border border-[#141414]/30 bg-white px-3 py-2 text-sm text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#190C14] dark:text-[#FFF0F6]"
               />
 
               {showQuickAddUni && (
-                <div className="mt-2 rounded-xl border border-[#C9A24B]/45 bg-[#FAF7F0] p-3 dark:border-[#C9A24B]/30 dark:bg-[#071324]">
-                  <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#8B6615] dark:text-[#F3D283]">
+                <div className="mt-2 rounded-xl border border-[#141414]/45 bg-white p-3 dark:border-[#FF8EB4]/40 dark:bg-[#190C14]">
+                  <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#141414] dark:text-[#F5EE9D]">
                     Quick Add University to CRM
                   </p>
                   <div className="flex flex-wrap gap-2">
@@ -1259,20 +1404,20 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                       value={quickUniName}
                       onChange={(e) => setQuickUniName(e.target.value)}
                       placeholder="University name..."
-                      className="min-w-[160px] flex-1 rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-xs text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                      className="min-w-[160px] flex-1 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                     />
                     <input
                       type="text"
                       value={quickUniCountry}
                       onChange={(e) => setQuickUniCountry(e.target.value)}
                       placeholder="Country"
-                      className="w-24 rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-xs text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                      className="w-24 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                     />
                     <button
                       type="button"
                       disabled={savingQuickUni}
                       onClick={() => void handleQuickAddUniversity()}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-bold text-[#FAF7F0] disabled:opacity-50 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#FF8EB4] dark:text-[#141414]"
                     >
                       {savingQuickUni ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -1289,13 +1434,13 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
             {/* Major Selector + Add New Major */}
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <label className="block text-xs font-semibold uppercase tracking-wide text-[#526075] dark:text-[#9CB0C9]">
+                <label className="block text-xs font-semibold uppercase tracking-wide text-[#2E1320] dark:text-[#E3AFC6]">
                   Select Major (Optional)
                 </label>
                 <button
                   type="button"
                   onClick={() => setShowQuickAddMajor((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-md bg-[#C9A24B]/15 px-2 py-0.5 text-[11px] font-bold text-[#8B6615] transition hover:bg-[#C9A24B]/30 dark:text-[#F3D283]"
+                  className="inline-flex items-center gap-1 rounded-md bg-[#F5EE9D] px-2 py-0.5 text-[11px] font-bold text-[#141414] transition hover:bg-[#EFE94E]/30 dark:text-[#F5EE9D]"
                 >
                   <Plus className="h-3 w-3" />
                   <span>{showQuickAddMajor ? 'Close' : 'Add New Major'}</span>
@@ -1307,7 +1452,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                   setUploadMajorId(e.target.value);
                   if (e.target.value) setUploadCustomMajor('');
                 }}
-                className="w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0] px-3 py-2.5 text-sm text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#071324] dark:text-[#FAF7F0]"
+                className="w-full rounded-xl border border-[#141414]/30 bg-white px-3 py-2.5 text-sm text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#190C14] dark:text-[#FFF0F6]"
               >
                 <option value="">-- Choose major or type custom --</option>
                 {majors.map((m) => (
@@ -1324,12 +1469,12 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                   if (e.target.value) setUploadMajorId('');
                 }}
                 placeholder="Or type custom major name (auto-saved)..."
-                className="mt-2 w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0] px-3 py-2 text-sm text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#071324] dark:text-[#FAF7F0]"
+                className="mt-2 w-full rounded-xl border border-[#141414]/30 bg-white px-3 py-2 text-sm text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#190C14] dark:text-[#FFF0F6]"
               />
 
               {showQuickAddMajor && (
-                <div className="mt-2 rounded-xl border border-[#C9A24B]/45 bg-[#FAF7F0] p-3 dark:border-[#C9A24B]/30 dark:bg-[#071324]">
-                  <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#8B6615] dark:text-[#F3D283]">
+                <div className="mt-2 rounded-xl border border-[#141414]/45 bg-white p-3 dark:border-[#FF8EB4]/40 dark:bg-[#190C14]">
+                  <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#141414] dark:text-[#F5EE9D]">
                     Quick Add Major to CRM
                   </p>
                   <div className="flex flex-wrap gap-2">
@@ -1338,12 +1483,12 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                       value={quickMajorName}
                       onChange={(e) => setQuickMajorName(e.target.value)}
                       placeholder="Major name (e.g. Computer Science)..."
-                      className="min-w-[160px] flex-1 rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-xs text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                      className="min-w-[160px] flex-1 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                     />
                     <select
                       value={quickMajorLevel}
                       onChange={(e) => setQuickMajorLevel(e.target.value)}
-                      className="rounded-lg border border-[#0B1F3A]/15 bg-white px-2 py-1.5 text-xs text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                      className="rounded-lg border border-[#141414]/30 bg-white px-2 py-1.5 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                     >
                       <option value="Bachelor">Bachelor</option>
                       <option value="Master">Master</option>
@@ -1355,7 +1500,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                       type="button"
                       disabled={savingQuickMajor}
                       onClick={() => void handleQuickAddMajor()}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-bold text-[#FAF7F0] disabled:opacity-50 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#FF8EB4] dark:text-[#141414]"
                     >
                       {savingQuickMajor ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -1371,7 +1516,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
 
             {/* Form Title (for single upload or fallback) */}
             <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[#526075] dark:text-[#9CB0C9]">
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[#2E1320] dark:text-[#E3AFC6]">
                 {uploadQueue.length > 1 ? 'Default Form Title (Individual titles editable below)' : 'Form Title (Optional)'}
               </label>
               <input
@@ -1388,16 +1533,16 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                   }
                 }}
                 placeholder="Auto-uses each file name if left blank..."
-                className="w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0] px-3 py-2.5 text-sm text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#071324] dark:text-[#FAF7F0]"
+                className="w-full rounded-xl border border-[#141414]/30 bg-white px-3 py-2.5 text-sm text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#190C14] dark:text-[#FFF0F6]"
               />
-              <p className="mt-2 text-xs text-[#526075] dark:text-[#9CB0C9]">
+              <p className="mt-2 text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                 Supports Word (.doc, .docx), PDF (.pdf), and scanned images (.jpg, .png, .webp). Select multiple files at once.
               </p>
             </div>
 
             {/* Multi-File Dropzone */}
             <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[#526075] dark:text-[#9CB0C9]">
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[#2E1320] dark:text-[#E3AFC6]">
                 Upload Form Files (Single or Multiple)
               </label>
               <label
@@ -1413,17 +1558,17 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                 }}
                 className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-4 text-center transition ${
                   dragOverUpload
-                    ? 'border-[#0B1F3A] bg-[#C9A24B]/15 dark:border-[#C9A24B]'
-                    : 'border-[#C9A24B]/50 bg-[#FAF7F0]/70 hover:border-[#C9A24B] dark:bg-[#071324]/60'
+                    ? 'border-[#141414] bg-[#F5EE9D] dark:border-[#EFE94E]'
+                    : 'border-[#141414]/50 bg-[#F5EE9D]/70 hover:border-[#141414] dark:bg-[#190C14]/60'
                 }`}
               >
-                <Upload className="mb-1 h-5 w-5 text-[#C9A24B]" />
-                <span className="max-w-full truncate text-xs font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                <Upload className="mb-1 h-5 w-5 text-[#141414]" />
+                <span className="max-w-full truncate text-xs font-semibold text-[#141414] dark:text-[#FFF0F6]">
                   {uploadQueue.length > 0
                     ? `${uploadQueue.length} file${uploadQueue.length === 1 ? '' : 's'} queued — Click or drop to add more`
                     : 'Choose or drop multiple .doc, .docx, .pdf, or image files'}
                 </span>
-                <span className="mt-0.5 text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                <span className="mt-0.5 text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                   Hold Ctrl / Shift to select all forms of a university at once
                 </span>
                 <input
@@ -1441,13 +1586,13 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
 
             {/* Queued Files List with Editable Titles & Live Progress */}
             {uploadQueue.length > 0 && (
-              <div className="md:col-span-2 rounded-xl border border-[#0B1F3A]/12 bg-[#FAF7F0]/65 p-3.5 dark:border-white/12 dark:bg-[#071324]/70">
+              <div className="md:col-span-2 rounded-xl border border-[#141414]/12 bg-white p-3.5 dark:border-white/12 dark:bg-[#190C14]/70">
                 <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-bold uppercase tracking-wide text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <p className="text-xs font-bold uppercase tracking-wide text-[#141414] dark:text-[#FFF0F6]">
                     Queued University Forms ({uploadQueue.length})
                   </p>
                   <div className="flex items-center gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#C9A24B]/20 px-2.5 py-1 text-[11px] font-bold text-[#8B6615] transition hover:bg-[#C9A24B]/35 dark:text-[#F3D283]">
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#EFE94E] px-2.5 py-1 text-[11px] font-bold text-[#141414] transition hover:bg-[#EFE94E]/35 dark:text-[#F5EE9D]">
                       <Plus className="h-3 w-3" />
                       <span>Add More Files</span>
                       <input
@@ -1483,14 +1628,14 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                           : item.status === 'done'
                           ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-500/35 dark:bg-emerald-950/20'
                           : item.status === 'uploading'
-                          ? 'border-[#C9A24B] bg-amber-50/60 dark:bg-amber-950/20'
-                          : 'border-[#0B1F3A]/10 bg-white dark:border-white/10 dark:bg-[#0E223D]'
+                          ? 'border-[#141414] bg-amber-50/60 dark:bg-amber-950/20'
+                          : 'border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white dark:border-white/10 dark:bg-[#2A1421]'
                       }`}
                     >
-                      <span className="font-mono-tabular w-5 shrink-0 text-center font-bold text-[#526075] dark:text-[#9CB0C9]">
+                      <span className="font-mono-tabular w-5 shrink-0 text-center font-bold text-[#2E1320] dark:text-[#E3AFC6]">
                         {idx + 1}.
                       </span>
-                      <span className="shrink-0 rounded bg-[#0B1F3A]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#0B1F3A] dark:bg-white/10 dark:text-[#FAF7F0]">
+                      <span className="shrink-0 rounded bg-[#0B1F3A]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#141414] dark:bg-white/10 dark:text-[#FFF0F6]">
                         {getFileFormatLabel(item.file.name)}
                       </span>
                       <div className="min-w-[180px] flex-1">
@@ -1500,9 +1645,9 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                           value={item.formTitle}
                           onChange={(e) => updateQueuedFormTitle(item.id, e.target.value)}
                           placeholder="Form title..."
-                          className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/60 px-2.5 py-1 text-xs font-semibold text-[#0B1F3A] outline-none focus:border-[#C9A24B] disabled:opacity-70 dark:border-white/15 dark:bg-[#071324] dark:text-[#FAF7F0]"
+                          className="w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] disabled:opacity-70 dark:border-white/15 dark:bg-[#190C14] dark:text-[#FFF0F6]"
                         />
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-[#526075] dark:text-[#9CB0C9]">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-[#2E1320] dark:text-[#E3AFC6]">
                           <span className="truncate max-w-[260px]">{item.file.name}</span>
                           <span>• {formatBytesCompact(item.file.size)}</span>
                           {item.errorMessage && (
@@ -1515,7 +1660,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
 
                       <div className="flex shrink-0 items-center gap-2">
                         {item.status === 'uploading' && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#8B6615] dark:text-[#F3D283]">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#141414] dark:text-[#F5EE9D]">
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                             <span>Analyzing...</span>
                           </span>
@@ -1553,8 +1698,8 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
             {/* Custom Prompt for Auto-Filling */}
             <div className="md:col-span-2">
               <div className="mb-1.5 flex items-center gap-1.5">
-                <MessageSquareText className="h-3.5 w-3.5 text-[#C9A24B]" />
-                <label className="block text-xs font-semibold uppercase tracking-wide text-[#526075] dark:text-[#9CB0C9]">
+                <MessageSquareText className="h-3.5 w-3.5 text-[#141414]" />
+                <label className="block text-xs font-semibold uppercase tracking-wide text-[#2E1320] dark:text-[#E3AFC6]">
                   Form Filling Prompt (How these forms should be filled)
                 </label>
               </div>
@@ -1563,16 +1708,16 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                 value={uploadFillPrompt}
                 onChange={(e) => setUploadFillPrompt(e.target.value)}
                 placeholder="Write instructions for how this university's forms must be filled after saving (e.g. 'Put Surname + Given Name in ALL CAPS, set Degree to Bachelor and Major to Computer Science, tick Gender checkbox, fill Father phone as emergency contact, keep signature line empty')..."
-                className="w-full rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0] px-3 py-2.5 text-sm text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#071324] dark:text-[#FAF7F0]"
+                className="w-full rounded-xl border border-[#141414]/30 bg-white px-3 py-2.5 text-sm text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#190C14] dark:text-[#FFF0F6]"
               />
-              <p className="mt-1 text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+              <p className="mt-1 text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                 Optional extra instructions (applied to all queued forms). All 6 permanent rules (Split Dates, Father Emergency Contact, Degree &amp; Mailing defaults, In-Front-of-Text photo sizing, untouched checkboxes, preserved Word styling) are saved and applied automatically to every newly uploaded form.
               </p>
             </div>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-semibold text-[#8B6615] dark:text-[#F3D283]">
+            <div className="text-xs font-semibold text-[#141414] dark:text-[#F5EE9D]">
               {uploadProgressText}
             </div>
             <div className="flex items-center gap-2">
@@ -1580,14 +1725,14 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                 type="button"
                 disabled={uploading}
                 onClick={() => setUploadOpen(false)}
-                className="rounded-xl border border-[#0B1F3A]/15 px-4 py-2 text-xs font-semibold text-[#526075] hover:bg-[#FAF7F0] disabled:opacity-50 dark:border-white/15 dark:text-[#9CB0C9]"
+                className="rounded-xl border border-[#141414]/30 px-4 py-2 text-xs font-semibold text-[#2E1320] hover:bg-[#F5EE9D] disabled:opacity-50 dark:border-white/15 dark:text-[#E3AFC6]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={uploading || uploadQueue.filter((item) => item.status !== 'done').length === 0}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#0B1F3A] px-5 py-2 text-xs font-semibold text-[#FAF7F0] disabled:opacity-50 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0B1F3A] px-5 py-2 text-xs font-semibold text-white disabled:opacity-50 dark:bg-[#FF8EB4] dark:text-[#141414]"
               >
                 {uploading ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1610,16 +1755,16 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       {/* Search Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative w-full max-w-md">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#526075]" />
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2E1320]" />
           <input
             type="text"
             value={libraryFilter}
             onChange={(e) => setLibraryFilter(e.target.value)}
             placeholder="Search by university name..."
-            className="w-full rounded-xl border border-[#0B1F3A]/15 bg-white py-2.5 pl-10 pr-4 text-sm text-[#0B1F3A] shadow-2xs outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+            className="w-full rounded-xl border border-[#141414]/30 bg-white py-2.5 pl-10 pr-4 text-sm text-[#141414] shadow-2xs outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
           />
         </div>
-        <div className="text-xs font-semibold text-[#526075] dark:text-[#9CB0C9]">
+        <div className="text-xs font-semibold text-[#2E1320] dark:text-[#E3AFC6]">
           {universityBundles.length}{' '}
           {universityBundles.length === 1 ? 'University' : 'Universities'}
         </div>
@@ -1627,17 +1772,17 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
 
       {/* University Cards Grid: Strictly University Name on top + Fill Now button on bottom */}
       {loadingList ? (
-        <div className="flex items-center justify-center rounded-2xl border border-[#0B1F3A]/10 bg-white py-16 text-sm text-[#526075] dark:border-white/10 dark:bg-[#0E223D] dark:text-[#9CB0C9]">
-          <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-[#C9A24B]" />
+        <div className="flex items-center justify-center rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white py-16 text-sm text-[#2E1320] dark:border-white/10 dark:bg-[#2A1421] dark:text-[#E3AFC6]">
+          <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-[#141414]" />
           Loading university offline forms...
         </div>
       ) : universityBundles.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[#0B1F3A]/20 bg-white/80 p-10 text-center dark:border-white/15 dark:bg-[#0E223D]/70">
-          <Building2 className="mx-auto mb-3 h-10 w-10 text-[#C9A24B]" />
-          <h3 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+        <div className="rounded-2xl border border-dashed border-2 border-[#141414] bg-white shadow-[3px_3px_0_#141414] p-10 text-center dark:border-white/15 dark:bg-[#2A1421]/80">
+          <Building2 className="mx-auto mb-3 h-10 w-10 text-[#141414]" />
+          <h3 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
             No Matching University Forms Found
           </h3>
-          <p className="mt-1 text-sm text-[#526075] dark:text-[#9CB0C9]">
+          <p className="mt-1 text-sm text-[#2E1320] dark:text-[#E3AFC6]">
             Click <strong>Upload University Forms</strong> above to add one or multiple forms for a university.
           </p>
         </div>
@@ -1657,7 +1802,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                 className={`flex flex-col justify-between gap-4 rounded-2xl border p-5 shadow-xs transition ${
                   editMode && allBundleFormsSelected
                     ? 'border-red-500 bg-red-50/25 dark:border-red-400/70 dark:bg-red-950/20'
-                    : 'border-[#0B1F3A]/12 bg-white hover:border-[#C9A24B]/70 hover:shadow-md dark:border-white/10 dark:bg-[#0E223D]'
+                    : 'border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white hover:border-[#141414] hover:shadow-md dark:border-white/10 dark:bg-[#2A1421]'
                 }`}
               >
                 {/* Clean Top: University Icon + Name + Delete Icon */}
@@ -1672,14 +1817,14 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                         className="h-4 w-4 shrink-0 cursor-pointer rounded accent-red-600"
                       />
                     )}
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0B1F3A] text-[#C9A24B] dark:bg-[#C9A24B] dark:text-[#0B1F3A]">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0B1F3A] text-[#EFE94E] dark:bg-[#FF8EB4] dark:text-[#141414]">
                       <Building2 className="h-5 w-5" />
                     </div>
                     <div className="min-w-0">
-                      <h2 className="font-serif-display text-lg font-bold leading-snug text-[#0B1F3A] dark:text-[#FAF7F0]">
+                      <h2 className="font-serif-display text-lg font-bold leading-snug text-[#141414] dark:text-[#FFF0F6]">
                         {bundle.universityName}
                       </h2>
-                      <p className="mt-0.5 text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                      <p className="mt-0.5 text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                         {bundle.forms.length} {bundle.forms.length === 1 ? 'form' : 'forms'}
                         {hasSavedPrompt ? ' • Custom Prompt Saved' : ''}
                       </p>
@@ -1706,7 +1851,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                 </div>
 
                 {editMode && (
-                  <div className="space-y-1.5 border-t border-[#0B1F3A]/10 pt-3 dark:border-white/10">
+                  <div className="space-y-1.5 border-t border-[#141414]/20 pt-3 dark:border-white/10">
                     {bundle.forms.map((f, fIdx) => {
                       const isFormSelected = selectedFormIdsForBulkDelete.includes(f.id);
                       const isConfirmingSingle = confirmDeleteId === f.id;
@@ -1714,7 +1859,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                       return (
                         <div
                           key={f.id}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-[#0B1F3A]/10 bg-[#FAF7F0]/70 px-2.5 py-1.5 text-xs dark:border-white/10 dark:bg-[#071324]"
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[#141414]/20 bg-white px-2.5 py-1.5 text-xs dark:border-white/10 dark:bg-[#190C14]"
                         >
                           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                             <input
@@ -1723,42 +1868,53 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                               onChange={() => toggleFormBulkSelection(f.id)}
                               className="h-3.5 w-3.5 shrink-0 rounded accent-red-600"
                             />
-                            <span className="truncate font-medium text-[#0B1F3A] dark:text-[#FAF7F0]">
+                            <span className="truncate font-medium text-[#141414] dark:text-[#FFF0F6]">
                               {fIdx + 1}. {f.formTitle}
                             </span>
-                            <span className="shrink-0 text-[10px] uppercase text-[#526075] dark:text-[#9CB0C9]">
+                            <span className="shrink-0 text-[10px] uppercase text-[#2E1320] dark:text-[#E3AFC6]">
                               {f.fileFormat}
                             </span>
                           </label>
-                          {isConfirmingSingle ? (
-                            <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={isDeletingSingle}
-                                onClick={() => void handleDeleteTemplate(f.id)}
-                                className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-red-700 disabled:opacity-50"
-                              >
-                                {isDeletingSingle ? '...' : 'Delete'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isDeletingSingle}
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="px-1 text-[10px] font-semibold text-slate-500 dark:text-slate-300"
-                              >
-                                No
-                              </button>
-                            </div>
-                          ) : (
+                          <div className="flex shrink-0 items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(f.id)}
-                              title={`Delete ${f.formTitle}`}
-                              className="shrink-0 rounded p-1 text-red-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40"
+                              onClick={() => openPreviewModal(bundle, f.id)}
+                              title={`View ${f.formTitle}`}
+                              className="inline-flex items-center gap-1 rounded border border-[#141414]/25 bg-[#F5EE9D] px-2 py-0.5 text-[10px] font-bold text-[#141414] hover:bg-[#EFE94E] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#F5EE9D]"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Eye className="h-3 w-3" />
+                              <span>View</span>
                             </button>
-                          )}
+                            {isConfirmingSingle ? (
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={isDeletingSingle}
+                                  onClick={() => void handleDeleteTemplate(f.id)}
+                                  className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                                >
+                                  {isDeletingSingle ? '...' : 'Delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeletingSingle}
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-1 text-[10px] font-semibold text-slate-500 dark:text-slate-300"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(f.id)}
+                                title={`Delete ${f.formTitle}`}
+                                className="shrink-0 rounded p-1 text-red-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
@@ -1788,7 +1944,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                         type="button"
                         disabled={isDeletingBundle}
                         onClick={() => setConfirmDeleteBundleKey(null)}
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-[#0E223D] dark:text-slate-200"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-[#2A1421] dark:text-slate-200"
                       >
                         Cancel
                       </button>
@@ -1798,10 +1954,18 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => openFillModal(bundle)}
-                      className="inline-flex flex-1 min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#0B1F3A]/15 bg-[#FAF7F0] px-3 py-2 text-xs font-bold text-[#0B1F3A] transition hover:border-[#C9A24B] dark:border-white/15 dark:bg-[#071324] dark:text-[#FAF7F0]"
+                      onClick={() => openPreviewModal(bundle)}
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border-2 border-[#141414] bg-white px-3 py-2 text-xs font-bold text-[#141414] transition hover:bg-[#F5EE9D] dark:border-white/20 dark:bg-[#190C14] dark:text-[#FFF0F6]"
                     >
-                      <Sparkles className="h-3.5 w-3.5 text-[#C9A24B]" />
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>View</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openFillModal(bundle)}
+                      className="inline-flex flex-1 min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#141414]/30 bg-[#F5EE9D] px-3 py-2 text-xs font-bold text-[#141414] transition hover:border-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-[#FFF0F6]"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[#141414] dark:text-[#EFE94E]" />
                       <span>Fill Now</span>
                     </button>
                     <button
@@ -1814,15 +1978,25 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                     </button>
                   </div>
                 ) : (
-                  /* Clean Bottom: Single Fill Now Button */
-                  <button
-                    type="button"
-                    onClick={() => openFillModal(bundle)}
-                    className="inline-flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#0B1F3A] px-4 py-2.5 text-sm font-bold text-[#FAF7F0] shadow-xs transition hover:bg-[#16345d] dark:bg-[#C9A24B] dark:text-[#0B1F3A] dark:hover:bg-[#d8b45f]"
-                  >
-                    <Sparkles className="h-4 w-4 text-[#C9A24B] dark:text-[#0B1F3A]" />
-                    <span>Fill Now</span>
-                  </button>
+                  /* Clean Bottom: Instant View + Fill Now Buttons */
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => openPreviewModal(bundle)}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 border-[#141414] bg-[#F5EE9D] px-4 py-2.5 text-sm font-bold text-[#141414] shadow-xs transition hover:bg-[#EFE94E] dark:border-white/20 dark:bg-[#190C14] dark:text-[#FFF0F6] dark:hover:border-[#EFE94E]"
+                    >
+                      <Eye className="h-4 w-4" />
+                      <span>View</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openFillModal(bundle)}
+                      className="inline-flex flex-1 min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#0B1F3A] px-4 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-[#16345d] dark:bg-[#FF8EB4] dark:text-[#141414] dark:hover:bg-[#ff9ec0]"
+                    >
+                      <Sparkles className="h-4 w-4 text-[#EFE94E] dark:text-[#141414]" />
+                      <span>Fill Now</span>
+                    </button>
+                  </div>
                 )}
               </div>
             );
@@ -1838,22 +2012,22 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#C9A24B]/35 bg-white shadow-2xl dark:border-white/15 dark:bg-[#0E223D]"
+            className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white dark:border-white/15 dark:bg-[#2A1421]"
           >
             {/* Modal Header */}
-            <div className="flex items-start justify-between gap-4 border-b border-[#0B1F3A]/10 bg-[#FAF7F0] px-6 py-4 dark:border-white/10 dark:bg-[#071324]">
+            <div className="flex items-start justify-between gap-4 border-b border-[#141414]/20 bg-white px-6 py-4 dark:border-white/10 dark:bg-[#190C14]">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#C9A24B]">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#141414]">
                   Offline Form Auto-Filler
                 </p>
-                <h2 className="font-serif-display text-xl font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                <h2 className="font-serif-display text-xl font-bold text-[#141414] dark:text-[#FFF0F6]">
                   {activeBundle.universityName}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={closeFillModal}
-                className="rounded-lg p-1.5 text-[#526075] transition hover:bg-[#0B1F3A]/10 hover:text-[#0B1F3A] dark:text-[#9CB0C9] dark:hover:bg-white/10"
+                className="rounded-lg p-1.5 text-[#2E1320] transition hover:bg-[#0B1F3A]/10 hover:text-[#141414] dark:text-[#E3AFC6] dark:hover:bg-white/10"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1864,14 +2038,14 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
               {/* Included Forms Selector Chips */}
               <div>
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Forms to Fill ({selectedFormIds.length} of {activeBundle.forms.length} selected)
                   </p>
                   <button
                     type="button"
                     onClick={handleReAnalyzeSelectedForms}
                     disabled={reAnalyzingForms || selectedFormIds.length === 0}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#C9A24B]/45 bg-[#FAF7F0] px-2.5 py-1 text-[11px] font-bold text-[#8B6615] transition hover:border-[#C9A24B] hover:bg-amber-50 disabled:opacity-50 dark:border-[#C9A24B]/35 dark:bg-[#071324] dark:text-[#F3D283]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414]/45 bg-[#F5EE9D] px-2.5 py-1 text-[11px] font-bold text-[#141414] transition hover:border-[#141414] hover:bg-amber-50 disabled:opacity-50 dark:border-[#FF8EB4]/45 dark:bg-[#190C14] dark:text-[#F5EE9D]"
                   >
                     {reAnalyzingForms ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1892,15 +2066,15 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                           onClick={() => toggleFormInModal(f.id)}
                           className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
                             checked
-                              ? 'border-[#0B1F3A] bg-[#0B1F3A] text-[#FAF7F0] dark:border-[#C9A24B] dark:bg-[#C9A24B] dark:text-[#0B1F3A]'
-                              : 'border-[#0B1F3A]/15 bg-[#FAF7F0] text-[#526075] hover:border-[#C9A24B] dark:border-white/15 dark:bg-[#071324] dark:text-[#9CB0C9]'
+                              ? 'border-[#141414] bg-[#0B1F3A] text-white dark:border-[#EFE94E] dark:bg-[#FF8EB4] dark:text-[#141414]'
+                              : 'border-[#141414]/30 bg-[#F5EE9D] text-[#2E1320] hover:border-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-[#E3AFC6]'
                           }`}
                         >
                           <span
                             className={`flex h-4 w-4 items-center justify-center rounded border text-[10px] ${
                               checked
                                 ? 'border-white/40 bg-white/15'
-                                : 'border-[#0B1F3A]/20 dark:border-white/25'
+                                : 'border-[#141414]/35 dark:border-white/25'
                             }`}
                           >
                             {checked && <Check className="h-3 w-3" />}
@@ -1914,13 +2088,22 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                               title={f.fillPrompt}
                               className={`ml-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
                                 checked
-                                  ? 'bg-[#C9A24B]/25 text-[#F3D283] dark:bg-[#0B1F3A]/20 dark:text-[#0B1F3A]'
-                                  : 'bg-[#C9A24B]/15 text-[#8B6615] dark:text-[#F3D283]'
+                                  ? 'bg-[#EFE94E] text-[#141414]'
+                                  : 'border border-[#141414]/35 bg-[#F5EE9D] text-[#141414] dark:bg-[#2A1421] dark:text-[#EFE94E]'
                               }`}
                             >
                               Prompt
                             </span>
                           )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openPreviewModal(activeBundle, f.id)}
+                          title={`Preview ${f.formTitle}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#141414]/25 bg-white px-2 py-1 text-[11px] font-bold text-[#141414] transition hover:bg-[#F5EE9D] dark:border-white/15 dark:bg-[#190C14] dark:text-[#F5EE9D]"
+                        >
+                          <Eye className="h-3 w-3" />
+                          <span>View</span>
                         </button>
                         {isConfirmingDel ? (
                           <div className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-1.5 py-1 dark:bg-red-950/40">
@@ -1957,17 +2140,17 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                 {activeBundle.forms.some(
                   (f) => selectedFormIds.includes(f.id) && Boolean(f.fillPrompt?.trim())
                 ) && (
-                  <div className="mt-2.5 rounded-xl border border-[#C9A24B]/35 bg-[#FAF7F0] px-3 py-2 text-xs dark:border-[#C9A24B]/25 dark:bg-[#071324]">
-                    <div className="flex items-center gap-1.5 font-bold text-[#8B6615] dark:text-[#F3D283]">
+                  <div className="mt-2.5 rounded-xl border border-[#141414]/40 bg-white px-3 py-2 text-xs dark:border-[#EFE94E]/25 dark:bg-[#190C14]">
+                    <div className="flex items-center gap-1.5 font-bold text-[#141414] dark:text-[#F5EE9D]">
                       <MessageSquareText className="h-3.5 w-3.5" />
                       <span>Active Saved Fill Prompt(s)</span>
                     </div>
-                    <div className="mt-1 space-y-1 text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                    <div className="mt-1 space-y-1 text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                       {activeBundle.forms
                         .filter((f) => selectedFormIds.includes(f.id) && Boolean(f.fillPrompt?.trim()))
                         .map((f) => (
                           <p key={f.id}>
-                            <strong className="text-[#0B1F3A] dark:text-[#FAF7F0]">
+                            <strong className="text-[#141414] dark:text-[#FFF0F6]">
                               {f.formTitle}:
                             </strong>{' '}
                             {f.fillPrompt}
@@ -1985,29 +2168,29 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                   onClick={() => handleSourceSwitch('existing_file')}
                   className={`flex items-start gap-3 rounded-2xl border-2 p-4 text-left transition ${
                     fillSource === 'existing_file'
-                      ? 'border-[#C9A24B] bg-amber-50/70 shadow-xs dark:bg-amber-950/20'
-                      : 'border-[#0B1F3A]/10 bg-[#FAF7F0]/60 hover:border-[#C9A24B]/50 dark:border-white/10 dark:bg-[#071324]/50'
+                      ? 'border-[#141414] bg-amber-50/70 shadow-xs dark:bg-amber-950/20'
+                      : 'border-[#141414]/20 bg-white hover:border-[#141414]/50 dark:border-white/10 dark:bg-[#190C14]/50'
                   }`}
                 >
                   <div
                     className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
                       fillSource === 'existing_file'
-                        ? 'bg-[#C9A24B] text-[#0B1F3A]'
-                        : 'bg-[#0B1F3A]/10 text-[#0B1F3A] dark:bg-white/10 dark:text-[#FAF7F0]'
+                        ? 'bg-[#EFE94E] text-[#141414]'
+                        : 'bg-[#0B1F3A]/10 text-[#141414] dark:bg-white/10 dark:text-[#FFF0F6]'
                     }`}
                   >
                     <FolderOpen className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                      <p className="text-sm font-bold text-[#141414] dark:text-[#FFF0F6]">
                         1. Existing File
                       </p>
-                      <span className="rounded-md bg-[#0B1F3A]/10 px-2 py-0.5 text-[10px] font-bold text-[#0B1F3A] dark:bg-white/10 dark:text-[#FAF7F0]">
+                      <span className="rounded-md bg-[#0B1F3A]/10 px-2 py-0.5 text-[10px] font-bold text-[#141414] dark:bg-white/10 dark:text-[#FFF0F6]">
                         {existingFileStudents.length}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-xs text-[#526075] dark:text-[#9CB0C9]">
+                    <p className="mt-0.5 text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                       Select any saved student portfolio stored in the CRM Students box.
                     </p>
                   </div>
@@ -2018,29 +2201,29 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                   onClick={() => handleSourceSwitch('portal_file')}
                   className={`flex items-start gap-3 rounded-2xl border-2 p-4 text-left transition ${
                     fillSource === 'portal_file'
-                      ? 'border-[#C9A24B] bg-amber-50/70 shadow-xs dark:bg-amber-950/20'
-                      : 'border-[#0B1F3A]/10 bg-[#FAF7F0]/60 hover:border-[#C9A24B]/50 dark:border-white/10 dark:bg-[#071324]/50'
+                      ? 'border-[#141414] bg-amber-50/70 shadow-xs dark:bg-amber-950/20'
+                      : 'border-[#141414]/20 bg-white hover:border-[#141414]/50 dark:border-white/10 dark:bg-[#190C14]/50'
                   }`}
                 >
                   <div
                     className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
                       fillSource === 'portal_file'
-                        ? 'bg-[#C9A24B] text-[#0B1F3A]'
-                        : 'bg-[#0B1F3A]/10 text-[#0B1F3A] dark:bg-white/10 dark:text-[#FAF7F0]'
+                        ? 'bg-[#EFE94E] text-[#141414]'
+                        : 'bg-[#0B1F3A]/10 text-[#141414] dark:bg-white/10 dark:text-[#FFF0F6]'
                     }`}
                   >
                     <Globe className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                      <p className="text-sm font-bold text-[#141414] dark:text-[#FFF0F6]">
                         2. Portal File
                       </p>
-                      <span className="rounded-md bg-[#0B1F3A]/10 px-2 py-0.5 text-[10px] font-bold text-[#0B1F3A] dark:bg-white/10 dark:text-[#FAF7F0]">
+                      <span className="rounded-md bg-[#0B1F3A]/10 px-2 py-0.5 text-[10px] font-bold text-[#141414] dark:bg-white/10 dark:text-[#FFF0F6]">
                         {portalFileStudents.length}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-xs text-[#526075] dark:text-[#9CB0C9]">
+                    <p className="mt-0.5 text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                       Select student files scanned directly from university portals via extension.
                     </p>
                   </div>
@@ -2051,9 +2234,9 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
               {!selectedStudent ? (
                 <div className="space-y-4">
                   {/* Search + Refresh / Extension Download Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0] p-3 dark:border-white/10 dark:bg-[#071324]">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#141414]/20 bg-white p-3 dark:border-white/10 dark:bg-[#190C14]">
                     <div className="relative min-w-[220px] flex-1">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#526075]" />
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2E1320]" />
                       <input
                         type="text"
                         value={studentQuery}
@@ -2063,7 +2246,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                             ? 'Search portal file by name, passport no., or portal...'
                             : 'Search student by name, passport no., or university...'
                         }
-                        className="w-full rounded-lg border border-[#0B1F3A]/15 bg-white py-2 pl-9 pr-3 text-xs text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-white"
+                        className="w-full rounded-lg border border-[#141414]/30 bg-white py-2 pl-9 pr-3 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-white"
                       />
                     </div>
 
@@ -2072,7 +2255,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                         type="button"
                         onClick={handleRefreshStudents}
                         disabled={refreshingStudents}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-xs font-semibold text-[#0B1F3A] transition hover:border-[#C9A24B] disabled:opacity-50 dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs font-semibold text-[#141414] transition hover:border-[#141414] disabled:opacity-50 dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                       >
                         <RefreshCw
                           className={`h-3.5 w-3.5 ${refreshingStudents ? 'animate-spin' : ''}`}
@@ -2083,7 +2266,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                         <button
                           type="button"
                           onClick={() => void downloadCrmExtensionZip(getFreshToken)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#C9A24B] px-3 py-2 text-xs font-bold text-[#0B1F3A] transition hover:bg-[#d8b45f]"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#EFE94E] px-3 py-2 text-xs font-bold text-[#141414] transition hover:bg-[#d8b45f]"
                         >
                           <Download className="h-3.5 w-3.5" />
                           <span>Portal Scanner Extension (.zip)</span>
@@ -2094,21 +2277,21 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
 
                   {/* Card Grid matching StudentsPage card design */}
                   {displayedStudents.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-[#0B1F3A]/20 bg-[#FAF7F0]/60 p-8 text-center dark:border-white/15 dark:bg-[#071324]/50">
+                    <div className="rounded-2xl border border-dashed border-[#141414]/35 bg-white p-8 text-center dark:border-white/15 dark:bg-[#190C14]/50">
                       {fillSource === 'portal_file' ? (
                         <>
-                          <Globe className="mx-auto mb-2.5 h-9 w-9 text-[#C9A24B]" />
-                          <p className="font-serif-display text-base font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                          <Globe className="mx-auto mb-2.5 h-9 w-9 text-[#141414]" />
+                          <p className="font-serif-display text-base font-bold text-[#141414] dark:text-[#FFF0F6]">
                             No Portal Files Scanned Yet
                           </p>
-                          <p className="mx-auto mt-1 max-w-md text-xs text-[#526075] dark:text-[#9CB0C9]">
+                          <p className="mx-auto mt-1 max-w-md text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                             Install the Chrome Extension, scan your 4–5 page university portal, and click{' '}
                             <strong>Save &amp; Send</strong>. Scanned students will appear right here automatically.
                           </p>
                           <button
                             type="button"
                             onClick={() => void downloadCrmExtensionZip(getFreshToken)}
-                            className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#0B1F3A] px-4 py-2 text-xs font-bold text-[#FAF7F0] dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                            className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#0B1F3A] px-4 py-2 text-xs font-bold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
                           >
                             <Download className="h-3.5 w-3.5" />
                             <span>Download Portal Scanner Extension (.zip)</span>
@@ -2116,11 +2299,11 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                         </>
                       ) : (
                         <>
-                          <UserCheck className="mx-auto mb-2.5 h-9 w-9 text-[#C9A24B]" />
-                          <p className="font-serif-display text-base font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                          <UserCheck className="mx-auto mb-2.5 h-9 w-9 text-[#141414]" />
+                          <p className="font-serif-display text-base font-bold text-[#141414] dark:text-[#FFF0F6]">
                             No Matching Existing Student Files
                           </p>
-                          <p className="mt-1 text-xs text-[#526075] dark:text-[#9CB0C9]">
+                          <p className="mt-1 text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                             Try clearing the search box or scan a student in Scan File first.
                           </p>
                         </>
@@ -2134,12 +2317,12 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                         return (
                           <div
                             key={s.id}
-                            className="flex flex-col justify-between rounded-xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs transition hover:-translate-y-0.5 hover:border-[#C9A24B]/70 hover:shadow-md dark:border-white/10 dark:bg-[#071324]"
+                            className="flex flex-col justify-between rounded-xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 transition hover:-translate-y-0.5 hover:border-[#141414] hover:shadow-md dark:border-white/10 dark:bg-[#190C14]"
                           >
                             {/* Exact Student Card Design: Passport -> Status -> Name -> University & Major */}
                             <div className="space-y-3">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono-tabular rounded bg-[#FAF7F0] px-2.5 py-1 text-xs font-semibold tracking-wide text-[#0B1F3A] dark:bg-[#0E223D] dark:text-[#D4AF5A]">
+                                <span className="font-mono-tabular rounded bg-[#F5EE9D] px-2.5 py-1 text-xs font-semibold tracking-wide text-[#141414] dark:bg-[#2A1421] dark:text-[#EFE94E]">
                                   {s.passportNumber || 'NO PASSPORT'}
                                 </span>
                                 <span
@@ -2150,22 +2333,22 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                               </div>
 
                               <div>
-                                <p className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                                <p className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                                   {s.fullName}
                                 </p>
                                 {fillSource === 'portal_file' && s.portalDomain && (
-                                  <p className="mt-0.5 text-[11px] font-medium text-[#C9A24B]">
+                                  <p className="mt-0.5 text-[11px] font-medium text-[#141414]">
                                     Portal: {s.portalDomain}
                                     {s.scannedPagesCount ? ` • ${s.scannedPagesCount} pages` : ''}
                                   </p>
                                 )}
                               </div>
 
-                              <div className="space-y-1 border-t border-[#0B1F3A]/10 pt-3 text-sm dark:border-white/10">
-                                <p className="font-medium text-[#0B1F3A] dark:text-[#F4EFE6]">
+                              <div className="space-y-1 border-t border-[#141414]/20 pt-3 text-sm dark:border-white/10">
+                                <p className="font-medium text-[#141414] dark:text-[#FFF0F6]">
                                   {app?.universityName || 'Unassigned University'}
                                 </p>
-                                <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+                                <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                                   {app?.majorName || 'Unassigned Major'}
                                 </p>
                               </div>
@@ -2175,7 +2358,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                               <button
                                 type="button"
                                 onClick={() => handleSelectStudentCard(s)}
-                                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#0B1F3A] px-4 py-2 text-sm font-semibold text-[#FAF7F0] transition hover:bg-[#16345d] dark:bg-[#C9A24B] dark:text-[#0B1F3A] dark:hover:bg-[#d8b460]"
+                                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#0B1F3A] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#16345d] dark:bg-[#FF8EB4] dark:text-[#141414] dark:hover:bg-[#ff9ec0]"
                               >
                                 <CheckCircle2 className="h-4 w-4" />
                                 <span>Select &amp; Fill Form</span>
@@ -2191,16 +2374,16 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                 /* SELECTED STUDENT INSPECT & MISSING-FIELDS FILL VIEW */
                 <div className="space-y-4">
                   {/* Selected Student Banner */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#C9A24B]/50 bg-[#FAF7F0] px-4 py-3 dark:border-[#C9A24B]/30 dark:bg-[#071324]">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#141414]/50 bg-white px-4 py-3 dark:border-[#FF8EB4]/40 dark:bg-[#190C14]">
                     <div className="flex flex-wrap items-center gap-3">
-                      <span className="font-mono-tabular rounded bg-white px-2.5 py-1 text-xs font-bold text-[#0B1F3A] ring-1 ring-[#0B1F3A]/10 dark:bg-[#0E223D] dark:text-[#D4AF5A] dark:ring-white/15">
+                      <span className="font-mono-tabular rounded bg-white px-2.5 py-1 text-xs font-bold text-[#141414] ring-1 ring-[#0B1F3A]/10 dark:bg-[#2A1421] dark:text-[#EFE94E] dark:ring-white/15">
                         {selectedStudent.passportNumber || 'NO PASSPORT'}
                       </span>
                       <div>
-                        <p className="font-serif-display text-base font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                        <p className="font-serif-display text-base font-bold text-[#141414] dark:text-[#FFF0F6]">
                           {selectedStudent.fullName}
                         </p>
-                        <p className="text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                        <p className="text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                           {selectedStudent.primaryApplication?.universityName || 'CRM Portfolio'}
                           {selectedStudent.primaryApplication?.majorName
                             ? ` • ${selectedStudent.primaryApplication.majorName}`
@@ -2216,7 +2399,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                         setBundleFields([]);
                         setFieldValues({});
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#0B1F3A]/15 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] hover:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#141414]/30 bg-white px-3 py-1.5 text-xs font-semibold text-[#141414] hover:border-[#141414] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" />
                       <span>Change Student</span>
@@ -2224,14 +2407,14 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                   </div>
 
                   {inspectingBundle ? (
-                    <div className="flex items-center justify-center py-10 text-xs text-[#526075]">
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#C9A24B]" />
+                    <div className="flex items-center justify-center py-10 text-xs text-[#2E1320]">
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#141414]" />
                       Checking student portfolio against form requirements...
                     </div>
                   ) : (
                     <div className="space-y-4">
                       {/* Coverage Summary */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0] px-4 py-2.5 dark:border-white/10 dark:bg-[#071324]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#141414]/20 bg-white px-4 py-2.5 dark:border-white/10 dark:bg-[#190C14]">
                         <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                           <CheckCircle2 className="h-4 w-4" />
                           <span>
@@ -2273,20 +2456,20 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                               field.key === 'studentPhoto' ? (
                                 <div
                                   key={field.key}
-                                  className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-amber-400 bg-white p-3 dark:border-amber-500/50 dark:bg-[#0E223D]"
+                                  className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-amber-400 bg-white p-3 dark:border-amber-500/50 dark:bg-[#2A1421]"
                                 >
                                   <div>
                                     <span className="inline-block rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-950">
                                       Missing Photo
                                     </span>
-                                    <p className="mt-1 text-xs font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                                    <p className="mt-1 text-xs font-bold text-[#141414] dark:text-[#FFF0F6]">
                                       {field.label}
                                     </p>
-                                    <p className="text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                                    <p className="text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                                       Needed for: {field.requiredByForms.join(', ')}
                                     </p>
                                   </div>
-                                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-[#0B1F3A] hover:bg-amber-400">
+                                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-[#141414] hover:bg-amber-400">
                                     <Upload className="h-3.5 w-3.5" />
                                     <span>{uploadedPhotoName || 'Upload Photo'}</span>
                                     <input
@@ -2302,10 +2485,10 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                               ) : (
                                 <div
                                   key={field.key}
-                                  className="rounded-xl border-2 border-amber-400 bg-white p-3 shadow-2xs dark:border-amber-500/50 dark:bg-[#0E223D]"
+                                  className="rounded-xl border-2 border-amber-400 bg-white p-3 shadow-2xs dark:border-amber-500/50 dark:bg-[#2A1421]"
                                 >
                                   <div className="mb-1 flex items-center justify-between gap-2">
-                                    <label className="text-xs font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                                    <label className="text-xs font-bold text-[#141414] dark:text-[#FFF0F6]">
                                       {field.label}
                                     </label>
                                     <span className="shrink-0 rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">
@@ -2322,9 +2505,9 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                                       }))
                                     }
                                     placeholder={`Enter ${field.label.toLowerCase()}...`}
-                                    className="w-full rounded-lg border border-amber-400 bg-amber-50/40 px-2.5 py-1.5 text-xs font-semibold text-[#0B1F3A] outline-none focus:border-[#0B1F3A] dark:border-amber-500/40 dark:bg-[#071324] dark:text-[#FAF7F0]"
+                                    className="w-full rounded-lg border border-amber-400 bg-amber-50/40 px-2.5 py-1.5 text-xs font-semibold text-[#141414] outline-none focus:border-[#141414] dark:border-amber-500/40 dark:bg-[#190C14] dark:text-[#FFF0F6]"
                                   />
-                                  <p className="mt-1 truncate text-[10px] text-[#526075] dark:text-[#9CB0C9]">
+                                  <p className="mt-1 truncate text-[10px] text-[#2E1320] dark:text-[#E3AFC6]">
                                     Used in: {field.requiredByForms.join(', ')}
                                   </p>
                                 </div>
@@ -2335,25 +2518,25 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                       )}
 
                       {/* Collapsible Review / Edit of Auto-Filled Fields */}
-                      <div className="rounded-2xl border border-[#0B1F3A]/10 bg-[#FAF7F0]/60 dark:border-white/10 dark:bg-[#071324]/50">
+                      <div className="rounded-2xl border border-[#141414]/20 bg-white dark:border-white/10 dark:bg-[#190C14]/50">
                         <button
                           type="button"
                           onClick={() => setShowPortfolioFields((v) => !v)}
-                          className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-bold text-[#0B1F3A] dark:text-[#FAF7F0]"
+                          className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-bold text-[#141414] dark:text-[#FFF0F6]"
                         >
                           <span>
                             Review or Edit Auto-Filled Portfolio Values (
                             {presentPortfolioFields.length})
                           </span>
                           {showPortfolioFields ? (
-                            <ChevronUp className="h-4 w-4 text-[#526075]" />
+                            <ChevronUp className="h-4 w-4 text-[#2E1320]" />
                           ) : (
-                            <ChevronDown className="h-4 w-4 text-[#526075]" />
+                            <ChevronDown className="h-4 w-4 text-[#2E1320]" />
                           )}
                         </button>
 
                         {showPortfolioFields && (
-                          <div className="grid gap-2.5 border-t border-[#0B1F3A]/10 p-4 sm:grid-cols-2 lg:grid-cols-3 dark:border-white/10">
+                          <div className="grid gap-2.5 border-t border-[#141414]/20 p-4 sm:grid-cols-2 lg:grid-cols-3 dark:border-white/10">
                             {presentPortfolioFields.map((field) =>
                               field.key === 'studentPhoto' ? (
                                 <div
@@ -2363,7 +2546,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                                   <span className="font-semibold text-emerald-900 dark:text-emerald-200">
                                     Photo: {uploadedPhotoName || 'From Student Portfolio'}
                                   </span>
-                                  <label className="cursor-pointer font-bold text-[#0B1F3A] underline dark:text-[#C9A24B]">
+                                  <label className="cursor-pointer font-bold text-[#141414] underline dark:text-[#EFE94E]">
                                     Change
                                     <input
                                       type="file"
@@ -2378,9 +2561,9 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                               ) : (
                                 <div
                                   key={field.key}
-                                  className="rounded-xl border border-[#0B1F3A]/10 bg-white p-2.5 dark:border-white/10 dark:bg-[#0E223D]"
+                                  className="rounded-xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-2.5 dark:border-white/10 dark:bg-[#2A1421]"
                                 >
-                                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[#526075] dark:text-[#9CB0C9]">
+                                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[#2E1320] dark:text-[#E3AFC6]">
                                     {field.label}
                                   </label>
                                   <input
@@ -2392,7 +2575,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                                         [field.key]: e.target.value,
                                       }))
                                     }
-                                    className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-xs font-semibold text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#071324] dark:text-[#FAF7F0]"
+                                    className="w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#190C14] dark:text-[#FFF0F6]"
                                   />
                                 </div>
                               )
@@ -2407,7 +2590,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
             </div>
 
             {/* Modal Footer: Word (.docx) | PDF toggle + Single/All Download */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#0B1F3A]/10 bg-[#FAF7F0] px-6 py-4 dark:border-white/10 dark:bg-[#071324]">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#141414]/20 bg-white px-6 py-4 dark:border-white/10 dark:bg-[#190C14]">
               <div className="flex flex-wrap items-center gap-1.5">
                 {selectedFormIds.length > 1 &&
                   activeBundle.forms
@@ -2419,12 +2602,12 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                         disabled={Boolean(downloadingKey) || !selectedStudent}
                         onClick={() => handleDownloadFilled([f.id], 'single')}
                         title={`Download ${f.formTitle}`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0B1F3A] transition hover:border-[#C9A24B] disabled:opacity-50 dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#141414] transition hover:border-[#141414] disabled:opacity-50 dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                       >
                         {downloadingKey === `single_${f.id}` ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
                         ) : (
-                          <Download className="h-3 w-3 text-[#C9A24B]" />
+                          <Download className="h-3 w-3 text-[#141414]" />
                         )}
                         <span>Form #{idx + 1}</span>
                       </button>
@@ -2432,14 +2615,14 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center rounded-xl border border-[#0B1F3A]/15 bg-white p-1 dark:border-white/15 dark:bg-[#0E223D]">
+                <div className="inline-flex items-center rounded-xl border-2 border-[#141414] bg-white p-1 dark:border-white/15 dark:bg-[#2A1421]">
                   <button
                     type="button"
                     onClick={() => setDownloadFormat('docx')}
                     className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
                       downloadFormat === 'docx'
-                        ? 'bg-[#0B1F3A] text-[#FAF7F0] dark:bg-[#C9A24B] dark:text-[#0B1F3A]'
-                        : 'text-[#526075] hover:text-[#0B1F3A] dark:text-[#9CB0C9]'
+                        ? 'bg-[#0B1F3A] text-white dark:bg-[#FF8EB4] dark:text-[#141414]'
+                        : 'text-[#2E1320] hover:text-[#141414] dark:text-[#E3AFC6]'
                     }`}
                   >
                     Word (.docx)
@@ -2449,8 +2632,8 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                     onClick={() => setDownloadFormat('pdf')}
                     className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
                       downloadFormat === 'pdf'
-                        ? 'bg-[#0B1F3A] text-[#FAF7F0] dark:bg-[#C9A24B] dark:text-[#0B1F3A]'
-                        : 'text-[#526075] hover:text-[#0B1F3A] dark:text-[#9CB0C9]'
+                        ? 'bg-[#0B1F3A] text-white dark:bg-[#FF8EB4] dark:text-[#141414]'
+                        : 'text-[#2E1320] hover:text-[#141414] dark:text-[#E3AFC6]'
                     }`}
                   >
                     PDF
@@ -2460,7 +2643,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                 <button
                   type="button"
                   onClick={closeFillModal}
-                  className="rounded-xl border border-[#0B1F3A]/15 bg-white px-4 py-2.5 text-xs font-semibold text-[#526075] hover:bg-slate-50 dark:border-white/15 dark:bg-[#0E223D] dark:text-[#9CB0C9]"
+                  className="rounded-xl border border-[#141414]/30 bg-white px-4 py-2.5 text-xs font-semibold text-[#2E1320] hover:bg-slate-50 dark:border-white/15 dark:bg-[#2A1421] dark:text-[#E3AFC6]"
                 >
                   Close
                 </button>
@@ -2477,16 +2660,16 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                       selectedFormIds.length > 1 ? 'zip' : 'single'
                     )
                   }
-                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0B1F3A] px-5 py-2.5 text-xs font-bold text-[#FAF7F0] shadow-sm transition hover:bg-[#16345d] disabled:opacity-50 dark:bg-[#C9A24B] dark:text-[#0B1F3A] dark:hover:bg-[#d8b45f]"
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0B1F3A] px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#16345d] disabled:opacity-50 dark:bg-[#FF8EB4] dark:text-[#141414] dark:hover:bg-[#ff9ec0]"
                 >
                   {downloadingKey === 'zip_all' ||
                   (selectedFormIds.length === 1 &&
                     downloadingKey === `single_${selectedFormIds[0]}`) ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : selectedFormIds.length > 1 ? (
-                    <Archive className="h-4 w-4 text-[#C9A24B] dark:text-[#0B1F3A]" />
+                    <Archive className="h-4 w-4 text-[#141414] dark:text-[#141414]" />
                   ) : (
-                    <Download className="h-4 w-4 text-[#C9A24B] dark:text-[#0B1F3A]" />
+                    <Download className="h-4 w-4 text-[#141414] dark:text-[#141414]" />
                   )}
                   <span>
                     {selectedFormIds.length > 1
@@ -2501,6 +2684,262 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
           </div>
         </div>
       )}
+
+      {/* INSTANT SAVED FORM PREVIEW MODAL */}
+      {previewBundle &&
+        (() => {
+          const activePreviewForm =
+            previewBundle.forms.find((f) => f.id === previewFormId) ||
+            previewBundle.forms[0];
+          if (!activePreviewForm) return null;
+          const cachedPreview = previewDataByFormId[activePreviewForm.id];
+
+          return (
+            <div
+              className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/70 p-3 sm:p-5 backdrop-blur-xs"
+              onClick={closePreviewModal}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border-2 border-[#141414] bg-[#F5F2EB] shadow-[4px_4px_0_#141414] dark:border-white/20 dark:bg-[#190C14]"
+              >
+                {/* Header */}
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#141414]/20 bg-white px-5 py-4 dark:border-white/10 dark:bg-[#2A1421]">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[#EFE94E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#141414]">
+                        <Eye className="h-3 w-3" />
+                        Saved Form Preview
+                      </span>
+                      <span className="rounded-md bg-[#0B1F3A] px-2 py-0.5 text-[10px] font-bold uppercase text-white dark:bg-[#FF8EB4] dark:text-[#141414]">
+                        {activePreviewForm.fileFormat}
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#2E1320] dark:text-[#E3AFC6]">
+                        {activePreviewForm.slots?.length || 0} mapped fields
+                      </span>
+                    </div>
+                    <h2 className="mt-1 truncate font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
+                      {activePreviewForm.formTitle}
+                    </h2>
+                    <p className="truncate text-xs text-[#2E1320] dark:text-[#E3AFC6]">
+                      {previewBundle.universityName} • {activePreviewForm.fileName}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={downloadingOriginalId === activePreviewForm.id}
+                      onClick={() => void handleDownloadOriginalTemplate(activePreviewForm)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border-2 border-[#141414] bg-[#F5EE9D] px-3 py-1.5 text-xs font-bold text-[#141414] transition hover:bg-[#EFE94E] disabled:opacity-50"
+                    >
+                      {downloadingOriginalId === activePreviewForm.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      <span>Download File</span>
+                    </button>
+                    {!activeBundle && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetBundle = previewBundle;
+                          closePreviewModal();
+                          openFillModal(targetBundle);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1F3A] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#16345d] dark:bg-[#FF8EB4] dark:text-[#141414]"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-[#EFE94E] dark:text-[#141414]" />
+                        <span>Fill Now</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={closePreviewModal}
+                      aria-label="Close form preview"
+                      className="rounded-lg p-1.5 text-[#2E1320] transition hover:bg-[#0B1F3A]/10 hover:text-[#141414] dark:text-[#E3AFC6] dark:hover:bg-white/10"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Form Switcher Bar (when multiple forms belong to this university box) */}
+                {previewBundle.forms.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-2 border-b border-[#141414]/15 bg-white/90 px-5 py-2.5 dark:border-white/10 dark:bg-[#2A1421]/60">
+                    {previewBundle.forms.map((f, idx) => {
+                      const isActive = f.id === activePreviewForm.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => switchPreviewForm(f)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                            isActive
+                              ? 'border-[#141414] bg-[#0B1F3A] text-white dark:border-[#EFE94E] dark:bg-[#FF8EB4] dark:text-[#141414]'
+                              : 'border-[#141414]/25 bg-white text-[#141414] hover:bg-[#F5EE9D] dark:border-white/15 dark:bg-[#190C14] dark:text-[#E3AFC6]'
+                          }`}
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          <span>
+                            {idx + 1}. {f.formTitle}
+                          </span>
+                          <span className="rounded bg-black/10 px-1 py-0.5 text-[9px] uppercase dark:bg-white/10">
+                            {f.fileFormat}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Preview Canvas */}
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+                  {previewLoading && !cachedPreview ? (
+                    <div className="flex min-h-[380px] flex-col items-center justify-center gap-2 rounded-xl border border-[#141414]/15 bg-white p-10 text-sm font-semibold text-[#2E1320] dark:border-white/10 dark:bg-[#2A1421] dark:text-[#E3AFC6]">
+                      <Loader2 className="h-6 w-6 animate-spin text-[#141414] dark:text-[#EFE94E]" />
+                      <span>Rendering saved form preview...</span>
+                    </div>
+                  ) : previewError && !cachedPreview ? (
+                    <div className="flex min-h-[320px] flex-col items-center justify-center gap-3 rounded-xl border border-red-300 bg-white p-8 text-center dark:border-red-500/40 dark:bg-[#2A1421]">
+                      <AlertCircle className="h-8 w-8 text-red-500" />
+                      <p className="text-sm font-bold text-[#141414] dark:text-[#FFF0F6]">
+                        {previewError}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void loadFormPreview(activePreviewForm)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414] bg-[#F5EE9D] px-3 py-1.5 text-xs font-bold text-[#141414]"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Retry Preview</span>
+                      </button>
+                    </div>
+                  ) : activePreviewForm.fileFormat === 'image' && cachedPreview?.imageUrl ? (
+                    <div className="mx-auto flex max-w-3xl justify-center rounded-xl border border-[#141414]/20 bg-white p-3 shadow-md">
+                      <img
+                        src={cachedPreview.imageUrl}
+                        alt={activePreviewForm.formTitle}
+                        className="max-h-[75vh] w-auto object-contain"
+                      />
+                    </div>
+                  ) : activePreviewForm.fileFormat === 'pdf' &&
+                    cachedPreview?.pdfPages &&
+                    cachedPreview.pdfPages.length > 0 ? (
+                    <div className="mx-auto max-w-4xl space-y-5">
+                      {cachedPreview.pdfPages.map((dataUrl, pageIdx) => (
+                        <div
+                          key={pageIdx}
+                          className="overflow-hidden rounded-xl border border-[#141414]/25 bg-white shadow-md"
+                        >
+                          <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-600">
+                            <span>{activePreviewForm.formTitle}</span>
+                            <span>
+                              Page {pageIdx + 1} of {cachedPreview.pdfPages!.length}
+                            </span>
+                          </div>
+                          <img
+                            src={dataUrl}
+                            alt={`${activePreviewForm.formTitle} page ${pageIdx + 1}`}
+                            className="w-full"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  ) : activePreviewForm.fileFormat === 'docx' &&
+                    cachedPreview?.docxBlocks &&
+                    cachedPreview.docxBlocks.length > 0 ? (
+                    <div className="mx-auto max-w-[820px] space-y-3 rounded-xl border border-[#141414]/25 bg-white p-5 text-[#141414] shadow-md sm:p-9">
+                      {cachedPreview.docxBlocks.map((block, bIdx) => {
+                        if (block.kind === 'paragraph') {
+                          const txt = (block.text || '').trim();
+                          if (!txt) return null;
+                          const isHeading =
+                            bIdx <= 2 &&
+                            txt.length <= 120 &&
+                            /^[A-Z0-9\s/().,:-]+$/.test(txt);
+                          return (
+                            <p
+                              key={block.locator || `p_${bIdx}`}
+                              className={
+                                isHeading
+                                  ? 'text-center font-serif text-base font-bold tracking-wide text-[#141414]'
+                                  : `text-[13px] leading-relaxed text-[#141414] ${
+                                      block.hasWordHighlight
+                                        ? 'rounded bg-yellow-100/75 px-2 py-0.5'
+                                        : ''
+                                    }`
+                              }
+                            >
+                              {txt}
+                            </p>
+                          );
+                        }
+
+                        if (block.kind === 'table' && Array.isArray(block.rows)) {
+                          return (
+                            <div
+                              key={`tbl_${bIdx}`}
+                              className="overflow-x-auto"
+                            >
+                              <table className="w-full border-collapse border border-[#141414] text-[12px] text-[#141414]">
+                                <tbody>
+                                  {block.rows.map((row, rIdx) => (
+                                    <tr key={`r_${rIdx}`}>
+                                      {row.map((cell, cIdx) => (
+                                        <td
+                                          key={cell.locator || `c_${rIdx}_${cIdx}`}
+                                          colSpan={cell.colSpan && cell.colSpan > 1 ? cell.colSpan : undefined}
+                                          className={`border border-[#141414] px-2.5 py-1.5 align-middle leading-snug ${
+                                            cell.hasWordHighlight
+                                              ? 'bg-yellow-100/80 font-medium'
+                                              : cell.isLikelyBlank && !cell.text
+                                              ? 'h-7 bg-slate-50/40'
+                                              : 'bg-white'
+                                          }`}
+                                        >
+                                          {cell.text ? (
+                                            <span className="whitespace-pre-wrap break-words">
+                                              {cell.text}
+                                            </span>
+                                          ) : (
+                                            <span className="inline-block h-3" />
+                                          )}
+                                        </td>
+                                      ))}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          );
+                        }
+
+                        return null;
+                      })}
+                    </div>
+                  ) : (
+                    <div className="flex min-h-[300px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[#141414]/30 bg-white p-8 text-center dark:border-white/15 dark:bg-[#2A1421]">
+                      <FileText className="h-9 w-9 text-[#141414] dark:text-[#EFE94E]" />
+                      <p className="text-sm font-bold text-[#141414] dark:text-[#FFF0F6]">
+                        Preview unavailable for this saved file format.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadOriginalTemplate(activePreviewForm)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1F3A] px-4 py-2 text-xs font-bold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Download {activePreviewForm.fileName}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </div>
   );
 }

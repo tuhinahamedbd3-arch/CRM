@@ -79,7 +79,7 @@ interface RevealedCredentials {
 const STATUS_BADGE: Record<ApplicationStatus, string> = {
   Draft: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
   Applied: 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200',
-  Offer: 'bg-[#C9A24B]/20 text-[#8B6615] dark:bg-[#C9A24B]/25 dark:text-[#F3D283]',
+  Offer: 'bg-[#EFE94E] text-[#141414] border border-[#141414]/40 dark:bg-[#EFE94E]/20 dark:text-[#F5EE9D]',
   Rejected: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200',
 };
 
@@ -116,7 +116,7 @@ function StudentPhotoThumb({
     return (
       <span
         aria-hidden="true"
-        className={`flex ${dimCls} shrink-0 items-center justify-center border border-[#C9A24B]/35 bg-[#FAF7F0] font-serif-display font-bold text-[#0B1F3A] dark:bg-[#071324] dark:text-[#D4AF5A]`}
+        className={`flex ${dimCls} shrink-0 items-center justify-center border border-[#141414]/40 bg-[#F5EE9D] font-serif-display font-bold text-[#141414] dark:bg-[#190C14] dark:text-[#EFE94E]`}
       >
         {initials}
       </span>
@@ -128,7 +128,7 @@ function StudentPhotoThumb({
       src={src}
       alt={name}
       onError={() => setFailed(true)}
-      className={`${dimCls} shrink-0 border border-[#C9A24B]/40 object-cover`}
+      className={`${dimCls} shrink-0 border border-[#141414]/45 object-cover`}
     />
   );
 }
@@ -201,7 +201,7 @@ export function StudentsPage({
   }, [studentTab, loadDirectory]);
 
   useEffect(() => {
-    if (!revealed || (revealed.extensionActive && revealed.extensionVersion === '1.3.0')) {
+    if (!revealed || (revealed.extensionActive && revealed.extensionVersion === '1.4.0')) {
       return;
     }
     const recheck = async () => {
@@ -527,10 +527,10 @@ export function StudentsPage({
       {/* Header + Controls */}
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div>
-          <h1 className="font-serif-display text-2xl font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+          <h1 className="font-serif-display text-2xl font-bold text-[#141414] dark:text-[#FFF0F6]">
             {studentTab === 'portal' ? 'Portal File Portfolios' : 'Student Portfolios'}
           </h1>
-          <p className="text-sm text-[#526075] dark:text-[#9CB0C9]">
+          <p className="text-sm text-[#2E1320] dark:text-[#E3AFC6]">
             {studentTab === 'portal'
               ? 'Student portfolios automatically collected and sent from university portals via the Chrome extension.'
               : 'Search, filter, inspect full 16-field portfolios, and launch university portals with on-demand credential decryption.'}
@@ -543,7 +543,7 @@ export function StudentsPage({
             className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold shadow-xs transition ${
               editMode
                 ? 'border-red-600 bg-red-600 text-white hover:bg-red-700'
-                : 'border-[#0B1F3A]/20 bg-white text-[#0B1F3A] hover:border-[#C9A24B] hover:bg-[#FAF7F0] dark:border-white/20 dark:bg-[#0E223D] dark:text-[#FAF7F0] dark:hover:border-[#C9A24B]'
+                : 'border-[#141414]/35 bg-white text-[#141414] hover:border-[#141414] hover:bg-[#F5EE9D] dark:border-white/20 dark:bg-[#2A1421] dark:text-[#FFF0F6] dark:hover:border-[#EFE94E]'
             }`}
           >
             {editMode ? <Check className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
@@ -556,8 +556,8 @@ export function StudentsPage({
             }
             className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold shadow-xs transition ${
               studentTab === 'portal'
-                ? 'border-[#C9A24B] bg-[#C9A24B] text-[#0B1F3A] shadow'
-                : 'border-[#0B1F3A]/20 bg-white text-[#0B1F3A] hover:border-[#C9A24B] hover:bg-[#FAF7F0] dark:border-white/20 dark:bg-[#0E223D] dark:text-[#FAF7F0] dark:hover:border-[#C9A24B]'
+                ? 'border-[#141414] bg-[#EFE94E] text-[#141414] shadow'
+                : 'border-[#141414]/35 bg-white text-[#141414] hover:border-[#141414] hover:bg-[#F5EE9D] dark:border-white/20 dark:bg-[#2A1421] dark:text-[#FFF0F6] dark:hover:border-[#EFE94E]'
             }`}
           >
             <Globe className="h-4 w-4" />
@@ -565,8 +565,8 @@ export function StudentsPage({
             <span
               className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                 studentTab === 'portal'
-                  ? 'bg-[#0B1F3A] text-[#FAF7F0]'
-                  : 'bg-[#0B1F3A]/10 text-[#0B1F3A] dark:bg-white/10 dark:text-[#F3D283]'
+                  ? 'border border-[#141414] bg-white text-[#141414]'
+                  : 'bg-[#0B1F3A]/10 text-[#141414] dark:bg-white/10 dark:text-[#F5EE9D]'
               }`}
             >
               {portalStudents.length}
@@ -575,7 +575,7 @@ export function StudentsPage({
           <button
             type="button"
             onClick={onStartScan}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#0B1F3A] px-4 py-2.5 text-sm font-semibold text-[#FAF7F0] shadow transition hover:bg-[#132e54] dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+            className="inline-flex items-center gap-2 rounded-lg border-2 border-[#141414] bg-white px-4 py-2.5 text-sm font-semibold text-[#141414] shadow-[2px_2px_0_#141414] transition hover:bg-[#FEF9D7] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]"
           >
             <Plus className="h-4 w-4" />
             Scan New Student
@@ -600,7 +600,7 @@ export function StudentsPage({
               <button
                 type="button"
                 onClick={toggleSelectAllFiltered}
-                className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-50 dark:border-red-500/40 dark:bg-[#0E223D] dark:text-red-200"
+                className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-50 dark:border-red-500/40 dark:bg-[#2A1421] dark:text-red-200"
               >
                 {filteredStudents.every((s) => selectedStudentIds.includes(s.id))
                   ? 'Clear Selection'
@@ -610,7 +610,7 @@ export function StudentsPage({
 
             {selectedStudentIds.length > 0 &&
               (confirmBulkDelete ? (
-                <div className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 ring-1 ring-red-300 dark:bg-[#0E223D] dark:ring-red-500/40">
+                <div className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 ring-1 ring-red-300 dark:bg-[#2A1421] dark:ring-red-500/40">
                   <span className="font-bold text-red-700 dark:text-red-300">
                     Delete {selectedStudentIds.length} student file
                     {selectedStudentIds.length === 1 ? '' : 's'}?
@@ -647,7 +647,7 @@ export function StudentsPage({
             <button
               type="button"
               onClick={toggleEditMode}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-[#0E223D] dark:text-slate-200"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-white/15 dark:bg-[#2A1421] dark:text-slate-200"
             >
               <X className="h-3.5 w-3.5" />
               <span>Done</span>
@@ -657,9 +657,9 @@ export function StudentsPage({
       )}
 
       {studentTab === 'portal' && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C9A24B]/50 bg-[#C9A24B]/10 px-4 py-3 text-xs dark:bg-[#C9A24B]/15">
-          <div className="flex items-center gap-2.5 text-[#0B1F3A] dark:text-[#FAF7F0]">
-            <Globe className="h-4 w-4 text-[#C9A24B]" />
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#141414]/50 bg-[#F5EE9D]/80 px-4 py-3 text-xs dark:bg-[#EFE94E]/15">
+          <div className="flex items-center gap-2.5 text-[#141414] dark:text-[#FFF0F6]">
+            <Globe className="h-4 w-4 text-[#141414]" />
             <span className="font-semibold">
               Portal File Mode — Showing students saved via Chrome Extension &ldquo;Save &amp; Send&rdquo;
             </span>
@@ -669,7 +669,7 @@ export function StudentsPage({
               type="button"
               onClick={() => void loadDirectory(true)}
               disabled={refreshing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#0B1F3A]/20 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] hover:border-[#C9A24B] disabled:opacity-50 dark:border-white/20 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414]/35 bg-white px-3 py-1.5 text-xs font-semibold text-[#141414] hover:border-[#141414] disabled:opacity-50 dark:border-white/20 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               Refresh
@@ -677,7 +677,7 @@ export function StudentsPage({
             <button
               type="button"
               onClick={() => void handleDownloadExtension()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-semibold text-[#FAF7F0] hover:bg-[#16345d] dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-[#141414] bg-white px-3 py-1.5 text-xs font-semibold text-[#141414] shadow-[2px_2px_0_#141414] hover:bg-[#FEF9D7] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]"
             >
               <Download className="h-3.5 w-3.5" />
               Download Extension (.zip)
@@ -685,7 +685,7 @@ export function StudentsPage({
             <button
               type="button"
               onClick={() => setStudentTab('existing')}
-              className="rounded-lg border border-[#0B1F3A]/20 bg-white px-3 py-1.5 text-xs font-semibold text-[#526075] hover:text-[#0B1F3A] dark:border-white/20 dark:bg-[#0E223D] dark:text-[#9CB0C9]"
+              className="rounded-lg border border-[#141414]/35 bg-white px-3 py-1.5 text-xs font-semibold text-[#2E1320] hover:text-[#141414] dark:border-white/20 dark:bg-[#2A1421] dark:text-[#E3AFC6]"
             >
               Back to Existing Students
             </button>
@@ -694,15 +694,15 @@ export function StudentsPage({
       )}
 
       {/* Filter Toolbar */}
-      <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#0B1F3A]/10 bg-white p-4 shadow-xs md:grid-cols-12 dark:border-white/10 dark:bg-[#0E223D]">
+      <div className="grid grid-cols-1 gap-3 rounded-xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-4 md:grid-cols-12 dark:border-white/10 dark:bg-[#2A1421]">
         <div className="relative md:col-span-4">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#526075]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2E1320]" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search name, passport no., or university..."
-            className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/60 py-2 pl-9 pr-3 text-sm text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+            className="w-full rounded-lg border border-[#141414]/30 bg-white py-2 pl-9 pr-3 text-sm text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
           />
         </div>
 
@@ -711,7 +711,7 @@ export function StudentsPage({
             value={filterUni}
             onChange={(e) => setFilterUni(e.target.value)}
             aria-label="Filter by university"
-            className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/60 px-3 py-2 text-sm text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+            className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-sm text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
           >
             <option value="">All Universities</option>
             {universities.map((u) => (
@@ -727,7 +727,7 @@ export function StudentsPage({
             value={filterMajor}
             onChange={(e) => setFilterMajor(e.target.value)}
             aria-label="Filter by major"
-            className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/60 px-3 py-2 text-sm text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+            className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-sm text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
           >
             <option value="">All Majors</option>
             {majors.map((m) => (
@@ -740,12 +740,12 @@ export function StudentsPage({
 
         <div className="md:col-span-2">
           <div className="relative flex items-center">
-            <Filter className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#526075]" />
+            <Filter className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#2E1320]" />
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
               aria-label="Filter by status"
-              className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/60 py-2 pl-8 pr-2 text-sm text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+              className="w-full rounded-lg border border-[#141414]/30 bg-white py-2 pl-8 pr-2 text-sm text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
             >
               <option value="">All Statuses</option>
               <option value="Draft">Draft</option>
@@ -761,10 +761,10 @@ export function StudentsPage({
             type="button"
             onClick={() => setViewMode('grid')}
             aria-label="Grid view"
-            className={`rounded-lg p-2 ${
+            className={`rounded-lg border p-2 ${
               viewMode === 'grid'
-                ? 'bg-[#0B1F3A] text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]'
-                : 'text-[#526075] hover:bg-slate-100 dark:text-[#9CB0C9] dark:hover:bg-white/10'
+                ? 'border-[#141414] bg-white text-[#141414] shadow-[2px_2px_0_#141414] dark:bg-[#EFE94E] dark:text-[#141414]'
+                : 'border-[#141414]/35 bg-[#FEF9D7]/75 text-[#141414] hover:bg-white dark:border-white/20 dark:bg-[#2A1421] dark:text-[#E3AFC6]'
             }`}
           >
             <Grid2x2 className="h-4 w-4" />
@@ -773,10 +773,10 @@ export function StudentsPage({
             type="button"
             onClick={() => setViewMode('list')}
             aria-label="List view"
-            className={`rounded-lg p-2 ${
+            className={`rounded-lg border p-2 ${
               viewMode === 'list'
-                ? 'bg-[#0B1F3A] text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]'
-                : 'text-[#526075] hover:bg-slate-100 dark:text-[#9CB0C9] dark:hover:bg-white/10'
+                ? 'border-[#141414] bg-white text-[#141414] shadow-[2px_2px_0_#141414] dark:bg-[#EFE94E] dark:text-[#141414]'
+                : 'border-[#141414]/35 bg-[#FEF9D7]/75 text-[#141414] hover:bg-white dark:border-white/20 dark:bg-[#2A1421] dark:text-[#E3AFC6]'
             }`}
           >
             <List className="h-4 w-4" />
@@ -789,41 +789,41 @@ export function StudentsPage({
         <motion.div
           initial={{ opacity: 0, y: -6 }}
           animate={{ opacity: 1, y: 0 }}
-          className="rounded-xl border border-[#C9A24B] bg-[#0B1F3A] p-4 text-[#FAF7F0] shadow-md"
+          className="rounded-xl border-2 border-[#141414] bg-white p-4 text-[#141414] shadow-[4px_4px_0_#141414]"
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#C9A24B]">
-                <KeyRound className="h-4 w-4" />
+              <div className="inline-flex items-center gap-2 rounded-md border border-[#141414] bg-[#EFE94E] px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider text-[#141414]">
+                <KeyRound className="h-3.5 w-3.5" />
                 Credentials Ready — {revealed.universityName} ({revealed.majorName})
               </div>
-              <div className="mt-2 flex flex-wrap gap-4 text-sm">
-                <div className="flex items-center gap-2 rounded bg-white/10 px-3 py-1.5">
-                  <span className="text-xs text-slate-300">Username:</span>
-                  <span className="font-mono-tabular font-semibold">
+              <div className="mt-2 flex flex-wrap gap-3 text-sm">
+                <div className="flex items-center gap-2 rounded-lg border border-[#141414] bg-white px-3 py-1.5 text-[#141414]">
+                  <span className="text-xs font-semibold text-[#2E1320]">Username:</span>
+                  <span className="font-mono-tabular font-bold">
                     {revealed.portalUsername || 'Not stored'}
                   </span>
                   {revealed.portalUsername && (
                     <button
                       type="button"
                       onClick={() => copyText('Portal username', revealed.portalUsername)}
-                      className="text-[#C9A24B] hover:text-white"
+                      className="text-[#141414] hover:text-[#141414]"
                       aria-label="Copy username"
                     >
                       <Copy className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
-                <div className="flex items-center gap-2 rounded bg-white/10 px-3 py-1.5">
-                  <span className="text-xs text-slate-300">Password:</span>
-                  <span className="font-mono-tabular font-semibold">
+                <div className="flex items-center gap-2 rounded-lg border border-[#141414] bg-white px-3 py-1.5 text-[#141414]">
+                  <span className="text-xs font-semibold text-[#2E1320]">Password:</span>
+                  <span className="font-mono-tabular font-bold">
                     {revealed.portalPassword || 'Not stored'}
                   </span>
                   {revealed.portalPassword && (
                     <button
                       type="button"
                       onClick={() => copyText('Portal password', revealed.portalPassword)}
-                      className="text-[#C9A24B] hover:text-white"
+                      className="text-[#141414] hover:text-[#141414]"
                       aria-label="Copy password"
                     >
                       <Copy className="h-3.5 w-3.5" />
@@ -836,7 +836,7 @@ export function StudentsPage({
               <button
                 type="button"
                 onClick={() => void handleDownloadExtension()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#C9A24B]/60 bg-[#C9A24B]/15 px-3 py-1.5 text-xs font-semibold text-[#F3D283] hover:bg-[#C9A24B]/25"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414] bg-[#F5EE9D] px-3 py-1.5 text-xs font-semibold text-[#141414] hover:bg-[#EFE94E]"
                 title="Download once -> Unzip -> Chrome chrome://extensions -> Load unpacked"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -851,7 +851,7 @@ export function StudentsPage({
                       JSON.stringify(revealed.autofill, null, 2)
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414] bg-white px-3 py-1.5 text-xs font-semibold text-[#141414] hover:bg-[#FEF9D7]"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   Copy Autofill JSON
@@ -860,7 +860,7 @@ export function StudentsPage({
               <button
                 type="button"
                 onClick={() => setCrossCheckStudentId(revealed.studentId)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/60 bg-[#E9AA35] px-3 py-1.5 text-xs font-bold text-[#0B1F3A] hover:bg-[#d99923]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414] bg-[#EFE94E] px-3 py-1.5 text-xs font-bold text-[#141414] hover:bg-[#e5df38]"
               >
                 <ClipboardCheck className="h-3.5 w-3.5" />
                 Cross-Check
@@ -868,7 +868,7 @@ export function StudentsPage({
               <button
                 type="button"
                 onClick={() => handleMarkApplied(revealed.applicationId)}
-                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                className="rounded-lg border border-[#141414] bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
               >
                 Mark as Applied
               </button>
@@ -877,7 +877,7 @@ export function StudentsPage({
                   type="button"
                   disabled={applyingId === revealed.applicationId}
                   onClick={() => void handleDownloadOfflineForApp(revealed.applicationId)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414] bg-white px-3 py-1.5 text-xs font-semibold text-[#141414] hover:bg-[#FEF9D7] disabled:opacity-60"
                 >
                   {applyingId === revealed.applicationId ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -892,7 +892,7 @@ export function StudentsPage({
                   href={revealed.portalLaunchUrl || revealed.portalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#C9A24B] px-3 py-1.5 text-xs font-semibold text-[#0B1F3A]"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414] bg-[#0B1F3A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#16345d]"
                 >
                   Open Portal <ExternalLink className="h-3.5 w-3.5" />
                 </a>
@@ -900,7 +900,7 @@ export function StudentsPage({
               <button
                 type="button"
                 onClick={() => setRevealed(null)}
-                className="rounded-lg border border-white/20 px-3 py-1.5 text-xs text-white hover:bg-white/10"
+                className="rounded-lg border border-[#141414] bg-white px-3 py-1.5 text-xs font-semibold text-[#141414] hover:bg-[#FEF9D7]"
               >
                 Dismiss
               </button>
@@ -908,28 +908,28 @@ export function StudentsPage({
           </div>
 
           {revealed.extensionActive ? (
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-emerald-300">
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#141414]/40 bg-emerald-100 px-3 py-1.5 text-[11px] font-semibold text-emerald-950">
               <span>
                 ✓ Auto-Login Extension (v{revealed.extensionVersion}) active — User ID &amp; Password fill automatically on the portal tab (only type CAPTCHA if the portal asks for one).
               </span>
-              {revealed.extensionVersion !== '1.3.0' && (
+              {revealed.extensionVersion !== '1.4.0' && (
                 <button
                   type="button"
                   onClick={() => void handleDownloadExtension()}
-                  className="rounded border border-amber-300/60 bg-amber-400/20 px-2 py-0.5 font-semibold text-amber-200 hover:bg-amber-400/30"
+                  className="rounded border border-[#141414] bg-[#EFE94E] px-2 py-0.5 font-bold text-[#141414] hover:bg-[#e5df38]"
                 >
-                  Update Extension to v1.3.0 (.zip)
+                  Update Extension to v1.4.0 (.zip)
                 </button>
               )}
             </div>
           ) : (
-            <div className="mt-2.5 rounded-lg border border-amber-400/50 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100">
-              <p className="font-semibold text-[#F3D283]">
+            <div className="mt-2.5 rounded-lg border border-[#141414] bg-[#F5EE9D] px-3.5 py-2.5 text-xs text-[#141414]">
+              <p className="font-bold text-[#141414]">
                 1-Time Chrome Extension Setup Required for Automatic Login:
               </p>
               <p className="mt-1 text-[11px] leading-relaxed">
                 1. Click <strong>Auto-Fill Extension (.zip)</strong> above and unzip it &nbsp;→&nbsp; 2. Open{' '}
-                <span className="font-mono-tabular text-[#F3D283]">chrome://extensions</span> &amp; turn ON{' '}
+                <span className="font-mono-tabular rounded bg-white px-1 font-bold text-[#141414]">chrome://extensions</span> &amp; turn ON{' '}
                 <strong>Developer mode</strong> &nbsp;→&nbsp; 3. Click <strong>Load unpacked</strong> and select the unzipped folder. Switch back here and click{' '}
                 <strong>Open Portal</strong>!
               </p>
@@ -939,10 +939,10 @@ export function StudentsPage({
           {(revealed.universityNotes ||
             (revealed.extraMeta && Object.keys(revealed.extraMeta).length > 0) ||
             (revealed.additionalAccounts && revealed.additionalAccounts.length > 0)) && (
-            <div className="mt-3 space-y-1.5 rounded-lg border border-white/15 bg-white/10 p-3 text-xs">
+            <div className="mt-3 space-y-1.5 rounded-lg border border-[#141414] bg-white p-3 text-xs text-[#141414]">
               {revealed.universityNotes && (
                 <p>
-                  <span className="font-semibold text-[#F3D283]">Portal Note:</span>{' '}
+                  <span className="rounded bg-[#EFE94E] px-1.5 py-0.5 font-bold text-[#141414]">Portal Note:</span>{' '}
                   {revealed.universityNotes}
                 </p>
               )}
@@ -951,7 +951,7 @@ export function StudentsPage({
                   {Object.entries(revealed.extraMeta).map(([k, v]) => (
                     <span
                       key={k}
-                      className="rounded bg-black/25 px-2 py-0.5 text-[11px] text-slate-200"
+                      className="rounded border border-[#141414]/25 bg-white px-2 py-0.5 text-[11px] font-medium text-[#141414]"
                     >
                       {k}: {v}
                     </span>
@@ -959,14 +959,14 @@ export function StudentsPage({
                 </div>
               )}
               {revealed.additionalAccounts && revealed.additionalAccounts.length > 0 && (
-                <div className="space-y-1 pt-1 text-[11px] text-slate-200">
-                  <p className="font-semibold text-[#F3D283]">Alternate Portal Logins:</p>
+                <div className="space-y-1 pt-1 text-[11px] text-[#141414]">
+                  <p className="font-bold text-[#141414]">Alternate Portal Logins:</p>
                   {revealed.additionalAccounts.map((acc, i) => (
                     <div key={i} className="flex flex-wrap items-center gap-2">
-                      <span>{acc.label}:</span>
+                      <span className="font-semibold">{acc.label}:</span>
                       <span className="font-mono-tabular">{acc.username}</span> /{' '}
                       <span className="font-mono-tabular">{acc.password}</span>
-                      {acc.notes && <span className="text-slate-300">({acc.notes})</span>}
+                      {acc.notes && <span className="text-[#2E1320]">({acc.notes})</span>}
                     </div>
                   ))}
                 </div>
@@ -975,7 +975,7 @@ export function StudentsPage({
           )}
 
           {revealed.autofill && (
-            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-white/15 pt-3 text-xs sm:grid-cols-4">
+            <div className="mt-4 grid grid-cols-2 gap-2 border-t-2 border-[#141414]/20 pt-3 text-xs sm:grid-cols-4">
               {[
                 ['1. Passport', revealed.autofill.passport.passportNumber],
                 ['2. Surname', revealed.autofill.passport.surname],
@@ -998,11 +998,11 @@ export function StudentsPage({
                   key={lbl}
                   type="button"
                   onClick={() => copyText(lbl, val || '')}
-                  className="flex flex-col items-start rounded-lg bg-white/10 px-2.5 py-1.5 text-left transition hover:bg-white/20"
+                  className="flex flex-col items-start rounded-lg border border-[#141414]/35 bg-white px-2.5 py-1.5 text-left transition hover:bg-[#FEF9D7]"
                   title="Click to copy"
                 >
-                  <span className="text-[10px] text-[#C9A24B]">{lbl}</span>
-                  <span className="font-mono-tabular w-full truncate font-medium text-white">
+                  <span className="text-[10px] font-bold text-[#141414]">{lbl}</span>
+                  <span className="font-mono-tabular w-full truncate font-semibold text-[#141414]">
                     {val || '—'}
                   </span>
                 </button>
@@ -1018,26 +1018,26 @@ export function StudentsPage({
           {[1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-52 animate-pulse rounded-xl border border-[#0B1F3A]/10 bg-white/70 dark:border-white/10 dark:bg-[#0E223D]/70"
+              className="h-52 animate-pulse rounded-xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white/85 dark:border-white/10 dark:bg-[#2A1421]/80"
             />
           ))}
         </div>
       ) : filteredStudents.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[#0B1F3A]/25 bg-white/80 p-12 text-center dark:border-white/20 dark:bg-[#0E223D]/60">
+        <div className="rounded-2xl border border-dashed border-2 border-[#141414] bg-white shadow-[3px_3px_0_#141414] p-12 text-center dark:border-white/20 dark:bg-[#2A1421]/70">
           {studentTab === 'portal' ? (
             <>
-              <Globe className="mx-auto mb-3 h-9 w-9 text-[#C9A24B]" />
-              <p className="font-serif-display text-lg font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+              <Globe className="mx-auto mb-3 h-9 w-9 text-[#141414]" />
+              <p className="font-serif-display text-lg font-semibold text-[#141414] dark:text-[#FFF0F6]">
                 No Portal Files Saved Yet
               </p>
-              <p className="mx-auto mt-1 max-w-md text-sm text-[#526075] dark:text-[#9CB0C9]">
+              <p className="mx-auto mt-1 max-w-md text-sm text-[#2E1320] dark:text-[#E3AFC6]">
                 Open your university portal pages in Chrome, click <strong>Scan Now</strong> on each page, then click{' '}
                 <strong>Save &amp; Send</strong> — scanned students will appear here automatically.
               </p>
               <button
                 type="button"
                 onClick={() => void handleDownloadExtension()}
-                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#0B1F3A] px-4 py-2 text-sm font-semibold text-[#FAF7F0] dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#0B1F3A] px-4 py-2 text-sm font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
               >
                 <Download className="h-4 w-4" />
                 Download Portal Scanner Extension (.zip)
@@ -1045,16 +1045,16 @@ export function StudentsPage({
             </>
           ) : (
             <>
-              <p className="font-serif-display text-lg font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+              <p className="font-serif-display text-lg font-semibold text-[#141414] dark:text-[#FFF0F6]">
                 No matching student portfolios
               </p>
-              <p className="mt-1 text-sm text-[#526075] dark:text-[#9CB0C9]">
+              <p className="mt-1 text-sm text-[#2E1320] dark:text-[#E3AFC6]">
                 Upload passport, application form, and transcripts in Scan Documents to create a new student portfolio.
               </p>
               <button
                 type="button"
                 onClick={onStartScan}
-                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#C9A24B] px-4 py-2 text-sm font-semibold text-[#0B1F3A]"
+                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#EFE94E] px-4 py-2 text-sm font-semibold text-[#141414]"
               >
                 <Plus className="h-4 w-4" />
                 Scan First Student
@@ -1078,7 +1078,7 @@ export function StudentsPage({
                 className={`flex flex-col justify-between rounded-xl border p-5 shadow-xs transition ${
                   editMode && isSelected
                     ? 'border-red-500 bg-red-50/30 dark:border-red-400/70 dark:bg-red-950/20'
-                    : 'border-[#0B1F3A]/10 bg-white hover:border-[#C9A24B]/60 dark:border-white/10 dark:bg-[#0E223D]'
+                    : 'border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white hover:border-[#141414]/60 dark:border-white/10 dark:bg-[#2A1421]'
                 }`}
               >
                 {/* Exact Card Field Order: 1. Passport Number -> 2. Student Name -> 3. University Name -> 4. Major Name -> 5. Apply button */}
@@ -1091,10 +1091,10 @@ export function StudentsPage({
                           checked={isSelected}
                           onChange={() => toggleStudentSelection(s.id)}
                           aria-label={`Select ${s.fullName}`}
-                          className="h-4 w-4 cursor-pointer rounded border-[#0B1F3A]/30 accent-red-600"
+                          className="h-4 w-4 cursor-pointer rounded border-[#141414]/30 accent-red-600"
                         />
                       )}
-                      <span className="font-mono-tabular rounded bg-[#FAF7F0] px-2.5 py-1 text-xs font-semibold tracking-wide text-[#0B1F3A] dark:bg-[#071324] dark:text-[#D4AF5A]">
+                      <span className="font-mono-tabular rounded bg-[#F5EE9D] px-2.5 py-1 text-xs font-semibold tracking-wide text-[#141414] dark:bg-[#190C14] dark:text-[#EFE94E]">
                         {s.passportNumber || 'NO PASSPORT'}
                       </span>
                     </div>
@@ -1135,21 +1135,21 @@ export function StudentsPage({
                       onClick={() =>
                         editMode ? toggleStudentSelection(s.id) : onSelectStudent(s.id)
                       }
-                      className="text-left font-serif-display text-lg font-bold text-[#0B1F3A] hover:text-[#C9A24B] dark:text-[#FAF7F0]"
+                      className="text-left font-serif-display text-lg font-bold text-[#141414] hover:text-[#0B1F3A] hover:underline dark:text-[#FFF0F6]"
                     >
                       {s.fullName}
                     </button>
                   </div>
 
-                  <div className="space-y-1 border-t border-[#0B1F3A]/10 pt-3 text-sm dark:border-white/10">
-                    <p className="font-medium text-[#0B1F3A] dark:text-[#F4EFE6]">
+                  <div className="space-y-1 border-t border-[#141414]/20 pt-3 text-sm dark:border-white/10">
+                    <p className="font-medium text-[#141414] dark:text-[#FFF0F6]">
                       {app?.universityName || 'Unassigned University'}
                     </p>
-                    <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+                    <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                       {app?.majorName || 'Unassigned Major'}
                     </p>
                     {app && !app.portalUrl && !app.hasCredentials && (
-                      <p className="text-[11px] font-semibold text-[#8B6615] dark:text-[#F3D283]">
+                      <p className="text-[11px] font-semibold text-[#141414] dark:text-[#F5EE9D]">
                         Offline Form Only (No Portal)
                       </p>
                     )}
@@ -1175,7 +1175,7 @@ export function StudentsPage({
                         type="button"
                         disabled={isDeleting}
                         onClick={() => setConfirmDeleteStudentId(null)}
-                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 dark:border-white/15 dark:bg-[#0E223D] dark:text-slate-200"
+                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 dark:border-white/15 dark:bg-[#2A1421] dark:text-slate-200"
                       >
                         Cancel
                       </button>
@@ -1187,7 +1187,7 @@ export function StudentsPage({
                       type="button"
                       disabled={applyingId === app?.id}
                       onClick={() => handleApplyClick(s)}
-                      className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#0B1F3A] px-4 py-2 text-sm font-semibold text-[#FAF7F0] transition hover:bg-[#16345d] disabled:opacity-60 dark:bg-[#C9A24B] dark:text-[#0B1F3A] dark:hover:bg-[#d8b460]"
+                      className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#0B1F3A] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#16345d] disabled:opacity-60 dark:bg-[#FF8EB4] dark:text-[#141414] dark:hover:bg-[#ff9ec0]"
                     >
                       {applyingId === app?.id ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -1207,7 +1207,7 @@ export function StudentsPage({
                       onClick={() => setCrossCheckStudentId(s.id)}
                       aria-label={`Pre-submission cross-check for ${s.fullName}`}
                       title="Pre-Submission Cross-Check (JPG / PDF)"
-                      className="inline-flex items-center justify-center rounded-lg border border-[#0B1F3A]/15 px-3 py-2 text-sm font-medium text-[#103945] transition hover:border-[#E9AA35] hover:bg-[#FAF7F0] dark:border-white/15 dark:text-[#E9AA35] dark:hover:bg-white/10"
+                      className="inline-flex items-center justify-center rounded-lg border border-[#141414] bg-white px-3 py-2 text-sm font-medium text-[#103945] transition hover:bg-[#F5EE9D] dark:border-white/15 dark:bg-[#190C14] dark:text-[#EFE94E] dark:hover:bg-white/10"
                     >
                       <ClipboardCheck className="h-4 w-4" />
                     </button>
@@ -1215,7 +1215,7 @@ export function StudentsPage({
                       type="button"
                       onClick={() => onSelectStudent(s.id)}
                       aria-label="Inspect full portfolio"
-                      className="inline-flex items-center justify-center rounded-lg border border-[#0B1F3A]/15 px-3 py-2 text-sm font-medium text-[#0B1F3A] hover:bg-[#FAF7F0] dark:border-white/15 dark:text-[#FAF7F0] dark:hover:bg-white/10"
+                      className="inline-flex items-center justify-center rounded-lg border border-[#141414] bg-white px-3 py-2 text-sm font-medium text-[#141414] transition hover:bg-[#F5EE9D] dark:border-white/15 dark:bg-[#190C14] dark:text-[#FFF0F6] dark:hover:bg-white/10"
                     >
                       <Eye className="h-4 w-4" />
                     </button>
@@ -1237,9 +1237,9 @@ export function StudentsPage({
           })}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-[#0B1F3A]/10 bg-white shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
+        <div className="overflow-x-auto rounded-xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white dark:border-white/10 dark:bg-[#2A1421]">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-[#0B1F3A]/10 bg-[#FAF7F0] text-xs font-semibold uppercase tracking-wider text-[#526075] dark:border-white/10 dark:bg-[#071324] dark:text-[#9CB0C9]">
+            <thead className="border-b border-[#141414]/20 bg-[#F5EE9D] text-xs font-semibold uppercase tracking-wider text-[#2E1320] dark:border-white/10 dark:bg-[#190C14] dark:text-[#E3AFC6]">
               <tr>
                 {editMode && (
                   <th className="w-10 px-4 py-3">
@@ -1263,7 +1263,7 @@ export function StudentsPage({
                 <th className="px-4 py-3 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#0B1F3A]/10 dark:divide-white/10">
+            <tbody className="divide-y divide-[#141414]/15 bg-white dark:divide-white/10 dark:bg-[#2A1421]">
               {filteredStudents.map((s) => {
                 const app = s.primaryApplication;
                 const status = app?.status || 'Draft';
@@ -1276,7 +1276,7 @@ export function StudentsPage({
                     className={
                       editMode && isSelected
                         ? 'bg-red-50/40 dark:bg-red-950/20'
-                        : 'hover:bg-[#FAF7F0]/50 dark:hover:bg-white/5'
+                        : 'hover:bg-white dark:hover:bg-white/5'
                     }
                   >
                     {editMode && (
@@ -1297,7 +1297,7 @@ export function StudentsPage({
                       <button
                         type="button"
                         onClick={() => onSelectStudent(s.id)}
-                        className="inline-flex items-center gap-2.5 font-semibold text-[#0B1F3A] hover:text-[#C9A24B] dark:text-[#FAF7F0]"
+                        className="inline-flex items-center gap-2.5 font-semibold text-[#141414] hover:text-[#0B1F3A] hover:underline dark:text-[#FFF0F6]"
                       >
                         <StudentPhotoThumb
                           src={
@@ -1314,12 +1314,12 @@ export function StudentsPage({
                     <td className="px-4 py-3">
                       <span>{app?.universityName || '—'}</span>
                       {app && !app.portalUrl && !app.hasCredentials && (
-                        <span className="ml-2 rounded bg-[#C9A24B]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#8B6615] dark:text-[#F3D283]">
+                        <span className="ml-2 rounded bg-[#F5EE9D] px-1.5 py-0.5 text-[10px] font-semibold text-[#141414] dark:text-[#F5EE9D]">
                           Offline Only
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-[#526075] dark:text-[#9CB0C9]">
+                    <td className="px-4 py-3 text-[#2E1320] dark:text-[#E3AFC6]">
                       {app?.majorName || '—'}
                     </td>
                     <td className="px-4 py-3">
@@ -1357,7 +1357,7 @@ export function StudentsPage({
                               type="button"
                               disabled={applyingId === app?.id}
                               onClick={() => handleApplyClick(s)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60 dark:bg-[#FF8EB4] dark:text-[#141414]"
                             >
                               {applyingId === app?.id && (
                                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -1372,7 +1372,7 @@ export function StudentsPage({
                               type="button"
                               onClick={() => setCrossCheckStudentId(s.id)}
                               title="Pre-Submission Cross-Check (JPG / PDF)"
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#103945]/25 px-2.5 py-1.5 text-xs font-semibold text-[#103945] hover:bg-[#FAF7F0] dark:border-[#E9AA35]/35 dark:text-[#E9AA35] dark:hover:bg-white/10"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#103945]/25 px-2.5 py-1.5 text-xs font-semibold text-[#103945] hover:bg-[#F5EE9D] dark:border-[#E9AA35]/35 dark:text-[#E9AA35] dark:hover:bg-white/10"
                             >
                               <ClipboardCheck className="h-3.5 w-3.5" />
                               <span>Cross-Check</span>
@@ -1380,7 +1380,7 @@ export function StudentsPage({
                             <button
                               type="button"
                               onClick={() => onSelectStudent(s.id)}
-                              className="rounded-lg border border-[#0B1F3A]/15 px-2.5 py-1.5 text-xs dark:border-white/15"
+                              className="rounded-lg border border-[#141414]/30 px-2.5 py-1.5 text-xs dark:border-white/15"
                             >
                               Details
                             </button>

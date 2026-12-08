@@ -4,14 +4,17 @@ import { GraduationCap, LogOut, Menu, Moon, Shield, Sun, X } from 'lucide-react'
 import { AuthProvider, useAuth } from './lib/authContext';
 import { REQUIRE_LOGIN } from './lib/authConfig';
 import { DashboardPage } from './components/DashboardPage';
+import { MalishaEduHero } from './components/MalishaEduHero';
 import { ScanDocumentsPage } from './components/ScanDocumentsPage';
 import { StudentsPage } from './components/StudentsPage';
 import { StudentDetailPage } from './components/StudentDetailPage';
 import { AdminSettingsPage } from './components/AdminSettingsPage';
 import { OfflineFormPage } from './components/OfflineFormPage';
+import { FileRenameGuetPage } from './components/FileRenameGuetPage';
 import { UniversityVaultModal } from './components/UniversityVaultModal';
 import {
   HeaderNavSwitcher,
+  WORKSPACE_NAV_ITEMS,
   type WorkspaceNavTab,
 } from './components/HeaderNavSwitcher';
 import { DEFAULT_CRM_CONTROL_CONFIG, type CrmControlConfig } from './types/crm';
@@ -131,12 +134,12 @@ function AuthenticatedAppShell() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FAF7F0] dark:bg-[#071324]">
+      <div className="flex min-h-screen items-center justify-center bg-white dark:bg-[#170B12]">
         <div className="space-y-3 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#0B1F3A] text-[#C9A24B] shadow">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border-2 border-[#141414] bg-white text-[#141414] shadow-[3px_3px_0_#141414] dark:border-[#FF8EB4] dark:bg-[#2A1421] dark:text-[#EFE94E]">
             <GraduationCap className="h-6 w-6 animate-pulse" />
           </div>
-          <p className="font-serif-display text-lg font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+          <p className="font-serif-display text-lg font-semibold text-[#141414] dark:text-[#FFF0F6]">
             Loading Student Application CRM...
           </p>
         </div>
@@ -146,32 +149,32 @@ function AuthenticatedAppShell() {
 
   if (!staffUser) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FAF7F0] p-4 dark:bg-[#071324]">
+      <div className="flex min-h-screen items-center justify-center bg-white p-4 dark:bg-[#170B12]">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-md rounded-2xl border border-[#C9A24B]/40 bg-white p-8 shadow-xl dark:bg-[#0E223D]"
+          className="w-full max-w-md rounded-2xl border-2 border-[#141414] bg-white p-8 shadow-[6px_6px_0_#141414] dark:border-[#FF8EB4]/55 dark:bg-[#2A1421] dark:shadow-[6px_6px_0_#09090B]"
         >
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#0B1F3A] text-[#C9A24B]">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border-2 border-[#141414] bg-[#EFE94E] text-[#141414]">
               <GraduationCap className="h-6 w-6" />
             </div>
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C9A24B]">
+              <p className="inline-block bg-[#EFE94E] px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.18em] text-[#141414]">
                 Admissions Intelligence
               </p>
-              <h1 className="font-serif-display text-2xl font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+              <h1 className="font-serif-display mt-1 text-2xl font-bold text-[#141414] dark:text-[#FFF0F6]">
                 Student Application CRM
               </h1>
             </div>
           </div>
 
-          <p className="mt-4 text-sm text-[#526075] dark:text-[#9CB0C9]">
+          <p className="mt-4 rounded-xl border border-[#141414]/20 bg-white/85 p-3 text-sm text-[#141414] dark:border-white/10 dark:bg-[#190C14] dark:text-[#E3AFC6]">
             Sign in with your agency staff account to scan student files in parallel, verify Scholaro durations, and manage encrypted university portal credentials.
           </p>
 
           {authError && (
-            <div className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-800 dark:border-red-500/40 dark:bg-red-950/30 dark:text-red-200">
+            <div className="mt-4 rounded-lg border-2 border-red-700 bg-red-50 p-3 text-xs text-red-900 dark:border-red-500/40 dark:bg-red-950/30 dark:text-red-200">
               {authError}
             </div>
           )}
@@ -179,7 +182,7 @@ function AuthenticatedAppShell() {
           <button
             type="button"
             onClick={signInWithGoogle}
-            className="mt-6 flex w-full items-center justify-center gap-3 rounded-xl bg-[#0B1F3A] px-5 py-3 text-sm font-semibold text-[#FAF7F0] shadow transition hover:bg-[#16345d] dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+            className="mt-6 flex w-full cursor-pointer items-center justify-center gap-3 rounded-xl border-2 border-[#141414] bg-[#0B1F3A] px-5 py-3 text-sm font-semibold text-white shadow-[3px_3px_0_#141414] transition hover:-translate-y-0.5 hover:bg-[#16345d] dark:border-[#EFE94E] dark:bg-[#EFE94E] dark:text-[#141414]"
           >
             <Shield className="h-4 w-4" />
             Sign in with Google Staff Account
@@ -195,12 +198,23 @@ function AuthenticatedAppShell() {
     setMobileMenuOpen(false);
   };
 
+  const currentNavIndex = Math.max(
+    0,
+    WORKSPACE_NAV_ITEMS.findIndex((item) => item.id === activeTab)
+  );
+  const prevNavItem =
+    WORKSPACE_NAV_ITEMS[
+      (currentNavIndex - 1 + WORKSPACE_NAV_ITEMS.length) % WORKSPACE_NAV_ITEMS.length
+    ];
+  const nextNavItem =
+    WORKSPACE_NAV_ITEMS[(currentNavIndex + 1) % WORKSPACE_NAV_ITEMS.length];
+
   const renderSidebarContent = (pillId: string) => (
     <div className="flex h-full flex-col justify-between">
       {/* Top Brand + Workspace Nav */}
       <div>
         <div
-          className="flex items-center justify-between gap-2 border-b border-[#0B1F3A]/10 px-4 py-4 select-none dark:border-white/10"
+          className="flex items-center justify-between gap-2 border-b-2 border-[#141414]/15 bg-white px-4 py-4 select-none dark:border-[#FF8EB4]/20 dark:bg-[#2A1421]"
           onDoubleClick={() => {
             if (staffUser.role === 'admin') setVaultOpen(true);
           }}
@@ -217,15 +231,15 @@ function AuthenticatedAppShell() {
                   ? 'Double-click or press Ctrl+Shift+U for University Vault'
                   : crmBrand.agencyName
               }
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0B1F3A] text-[#C9A24B] shadow-sm transition hover:brightness-110 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border-2 border-[#141414] bg-[#EFE94E] text-[#141414] shadow-[2px_2px_0_#141414] transition hover:brightness-105 dark:border-[#FF8EB4]/60"
             >
               <GraduationCap className="h-5 w-5" />
             </button>
             <div className="min-w-0">
-              <span className="font-serif-display block truncate text-[15px] font-bold leading-tight text-[#0B1F3A] dark:text-[#FAF7F0]">
+              <span className="font-serif-display block truncate text-[15px] font-bold leading-tight text-[#141414] dark:text-[#FFF0F6]">
                 {crmBrand.agencyName}
               </span>
-              <span className="block truncate text-[11px] font-medium text-[#526075] dark:text-[#9CB0C9]">
+              <span className="block truncate text-[11px] font-semibold text-[#5C3A4A] dark:text-[#E3AFC6]">
                 {crmBrand.agencySubtitle}
               </span>
             </div>
@@ -235,14 +249,14 @@ function AuthenticatedAppShell() {
             type="button"
             onClick={() => setMobileMenuOpen(false)}
             aria-label="Close navigation menu"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#526075] hover:bg-[#0B1F3A]/5 md:hidden dark:text-[#9CB0C9] dark:hover:bg-white/10"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#141414] hover:bg-white/60 md:hidden dark:text-[#FFE4EF] dark:hover:bg-white/10"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="px-3 py-4">
-          <p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#64748B] dark:text-[#9CB0C9]">
+          <p className="mb-2 inline-block rounded bg-[#EFE94E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#141414]">
             Workspace
           </p>
           <HeaderNavSwitcher
@@ -256,12 +270,12 @@ function AuthenticatedAppShell() {
       </div>
 
       {/* Bottom Workspace Info & Controls */}
-      <div className="space-y-2.5 border-t border-[#0B1F3A]/10 px-3.5 py-3.5 dark:border-white/10">
-        <div className="px-1">
-          <p className="truncate text-xs font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+      <div className="space-y-2.5 border-t-2 border-[#141414]/15 bg-white px-3.5 py-3.5 dark:border-[#FF8EB4]/20 dark:bg-[#23101B]">
+        <div className="rounded-lg border-2 border-[#141414] bg-[#F5EE9D] px-2.5 py-1.5 shadow-[2px_2px_0_#141414] dark:border-[#FF8EB4]/25 dark:bg-[#2D1724]">
+          <p className="truncate text-xs font-bold text-[#141414] dark:text-[#FFF0F6]">
             CRM Workspace
           </p>
-          <p className="truncate text-[11px] font-medium text-[#526075] dark:text-[#9CB0C9]">
+          <p className="truncate text-[11px] font-semibold text-[#5C3A4A] dark:text-[#E3AFC6]">
             {staffUser.role === 'admin' ? 'Admin Staff' : staffUser.displayName || 'Staff Member'}
           </p>
         </div>
@@ -271,7 +285,7 @@ function AuthenticatedAppShell() {
           onClick={() => setDarkMode((v) => !v)}
           aria-label="Toggle dark mode"
           title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[#B5BBC5]/85 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-[#0B1F3A] shadow-xs transition hover:bg-slate-50 dark:border-white/15 dark:bg-white/5 dark:text-[#FAF7F0] dark:hover:bg-white/10"
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-[#141414] bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-[#141414] shadow-[2px_2px_0_#141414] transition hover:-translate-y-0.5 hover:bg-[#FEF9D7] dark:border-[#FF8EB4]/50 dark:bg-[#2A1421] dark:text-[#FFF0F6] dark:shadow-[2px_2px_0_#09090B] dark:hover:bg-[#381B2C]"
         >
           {darkMode ? <Sun className="h-3.5 w-3.5 shrink-0" /> : <Moon className="h-3.5 w-3.5 shrink-0" />}
           <span>{darkMode ? 'Light' : 'Dark'}</span>
@@ -283,7 +297,7 @@ function AuthenticatedAppShell() {
             onClick={logout}
             aria-label="Sign out"
             title="Sign out"
-            className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#0B1F3A]/15 px-3 py-2 text-xs font-semibold whitespace-nowrap text-[#526075] transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:border-white/15 dark:text-[#9CB0C9] dark:hover:border-red-500/40 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+            className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border-2 border-[#141414]/40 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-[#141414] transition hover:border-red-600 hover:bg-red-50 hover:text-red-700 dark:border-white/20 dark:bg-[#190C14] dark:text-[#E3AFC6] dark:hover:border-red-500/50 dark:hover:bg-red-950/30 dark:hover:text-red-300"
           >
             <LogOut className="h-3.5 w-3.5 shrink-0" />
             <span>Sign out</span>
@@ -294,14 +308,14 @@ function AuthenticatedAppShell() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FAF7F0] text-[#0B1F3A] transition-colors md:flex-row dark:bg-[#071324] dark:text-[#F4EFE6]">
+    <div className="flex min-h-screen flex-col bg-white text-[#141414] transition-colors md:flex-row dark:bg-[#170B12] dark:text-[#FFF0F6]">
       {/* Mobile Compact Header Bar (< md) */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[#0B1F3A]/10 bg-white/95 px-4 py-2.5 backdrop-blur-md md:hidden dark:border-white/10 dark:bg-[#0B1F3A]/95">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b-2 border-[#141414] bg-white/95 px-4 py-2.5 backdrop-blur-md md:hidden dark:border-[#FF8EB4]/40 dark:bg-[#24111C]/95">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0B1F3A] text-[#C9A24B] dark:bg-[#C9A24B] dark:text-[#0B1F3A]">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#141414] bg-[#EFE94E] text-[#141414]">
             <GraduationCap className="h-4 w-4" />
           </div>
-          <span className="font-serif-display truncate text-sm font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+          <span className="font-serif-display truncate text-sm font-bold text-[#141414] dark:text-[#FFF0F6]">
             {crmBrand.agencyName}
           </span>
         </div>
@@ -310,7 +324,7 @@ function AuthenticatedAppShell() {
           type="button"
           onClick={() => setMobileMenuOpen(true)}
           aria-label="Open workspace sidebar"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#B5BBC5] bg-white text-[#0B1F3A] dark:border-white/15 dark:bg-white/5 dark:text-[#FAF7F0]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-[#141414] bg-white text-[#141414] dark:border-[#FF8EB4]/45 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
         >
           <Menu className="h-4 w-4" />
         </button>
@@ -319,7 +333,7 @@ function AuthenticatedAppShell() {
       {/* Desktop Left Sticky Sidebar (>= md) */}
       <aside
         aria-label="Primary Workspace Sidebar"
-        className="hidden md:sticky md:top-0 md:flex md:h-screen md:w-[238px] lg:w-[252px] md:shrink-0 md:flex-col md:border-r md:border-[#0B1F3A]/10 md:bg-white dark:md:border-white/10 dark:md:bg-[#0B1F3A]"
+        className="hidden md:sticky md:top-0 md:z-20 md:flex md:h-screen md:w-[238px] lg:w-[252px] md:shrink-0 md:flex-col md:border-r-2 md:border-[#141414]/15 md:bg-white dark:md:border-[#FF8EB4]/25 dark:md:bg-[#200E18]"
       >
         {renderSidebarContent('desktop-sidebar-nav-pill')}
       </aside>
@@ -333,14 +347,14 @@ function AuthenticatedAppShell() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setMobileMenuOpen(false)}
-              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs md:hidden"
+              className="fixed inset-0 z-40 bg-black/45 backdrop-blur-xs md:hidden"
             />
             <motion.aside
               initial={{ x: -272 }}
               animate={{ x: 0, transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] } }}
               exit={{ x: -272, transition: { duration: 0.18 } }}
               aria-label="Mobile Workspace Sidebar"
-              className="fixed inset-y-0 left-0 z-50 w-[260px] border-r border-[#0B1F3A]/10 bg-white shadow-2xl md:hidden dark:border-white/10 dark:bg-[#0B1F3A]"
+              className="fixed inset-y-0 left-0 z-50 w-[260px] border-r-2 border-[#141414] bg-white shadow-2xl md:hidden dark:border-[#FF8EB4]/35 dark:bg-[#200E18]"
             >
               {renderSidebarContent('mobile-sidebar-nav-pill')}
             </motion.aside>
@@ -349,8 +363,23 @@ function AuthenticatedAppShell() {
       </AnimatePresence>
 
       {/* Main Content */}
-      <main className="min-w-0 flex-1 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8">
-        <div className="mx-auto w-full max-w-6xl">
+      <main className="relative min-w-0 flex-1 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8">
+        {!(activeTab === 'dashboard' && selectedStudentId === null) && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-x-0 top-[57px] bottom-0 z-0 overflow-hidden px-4 py-6 sm:px-6 md:left-[238px] md:top-0 lg:left-[252px] lg:px-8"
+          >
+            <MalishaEduHero backdropMode />
+          </div>
+        )}
+
+        <div
+          className={`relative z-10 mx-auto w-full ${
+            activeTab === 'dashboard' && selectedStudentId === null
+              ? 'max-w-none'
+              : 'max-w-6xl'
+          }`}
+        >
           <AnimatePresence mode="wait">
             <motion.div
               key={`${activeTab}-${selectedStudentId ?? 'list'}`}
@@ -377,10 +406,10 @@ function AuthenticatedAppShell() {
                 />
               ) : activeTab === 'dashboard' ? (
                 <DashboardPage
-                  onNavigate={(tab) => {
-                    setSelectedStudentId(null);
-                    setActiveTab(tab);
-                  }}
+                  onPrevious={() => handleSelectNav(prevNavItem.id)}
+                  onNext={() => handleSelectNav(nextNavItem.id)}
+                  previousLabel={prevNavItem.label}
+                  nextLabel={nextNavItem.label}
                 />
               ) : activeTab === 'scan' ? (
                 <ScanDocumentsPage
@@ -401,6 +430,8 @@ function AuthenticatedAppShell() {
                 />
               ) : activeTab === 'offline-forms' ? (
                 <OfflineFormPage onNotify={notify} />
+              ) : activeTab === 'file-rename-guet' ? (
+                <FileRenameGuetPage onNotify={notify} />
               ) : (
                 <AdminSettingsPage
                   onNotify={notify}
@@ -432,12 +463,12 @@ function AuthenticatedAppShell() {
               initial={{ opacity: 0, y: 14, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.96 }}
-              className={`rounded-xl border px-4 py-3 text-xs font-semibold shadow-lg ${
+              className={`rounded-xl border-2 px-4 py-3 text-xs font-semibold shadow-[3px_3px_0_#141414] ${
                 t.tone === 'success'
-                  ? 'border-emerald-400 bg-emerald-950 text-emerald-100'
+                  ? 'border-[#141414] bg-[#EFE94E] text-[#141414]'
                   : t.tone === 'error'
-                  ? 'border-red-400 bg-red-950 text-red-100'
-                  : 'border-[#C9A24B] bg-[#0B1F3A] text-[#FAF7F0]'
+                  ? 'border-[#141414] bg-red-600 text-white'
+                  : 'border-[#141414] bg-white text-[#141414]'
               }`}
             >
               {t.text}

@@ -51,6 +51,17 @@ export function classifyDocumentFromFilename(fileName: string): DocumentType | n
     /\bmoi\b/.test(base) ||
     base.includes('csca') ||
     base.includes('score report') ||
+    base.includes('study certificate') ||
+    base.includes('enrollment certificate') ||
+    base.includes('certificate of study') ||
+    base.includes('certificate of enrollment') ||
+    base.includes('chinese study') ||
+    base.includes('在读证明') ||
+    base.includes('在读') ||
+    base.includes('visa') ||
+    base.includes('residence permit') ||
+    base.includes('居留许可') ||
+    base.includes('签证') ||
     base.includes('receipt') ||
     base.includes('rmb') ||
     base.includes('payment') ||
@@ -225,8 +236,37 @@ export function isCscaScoreFilename(fileName: string): boolean {
   return base.includes('csca');
 }
 
+export function isChineseStudyCertificateFilename(fileName: string): boolean {
+  const base = normalizeFilenameBase(fileName);
+  if (!base) return false;
+  return (
+    base.includes('study certificate') ||
+    base.includes('enrollment certificate') ||
+    base.includes('certificate of study') ||
+    base.includes('certificate of enrollment') ||
+    base.includes('chinese study') ||
+    base.includes('china study') ||
+    base.includes('schooling certificate') ||
+    base.includes('在读证明') ||
+    base.includes('在读')
+  );
+}
+
+export function isChineseVisaFilename(fileName: string): boolean {
+  const base = normalizeFilenameBase(fileName);
+  if (!base) return false;
+  return (
+    base.includes('visa') ||
+    base.includes('residence permit') ||
+    base.includes('x1') ||
+    base.includes('x2') ||
+    base.includes('居留许可') ||
+    base.includes('签证')
+  );
+}
+
 const NON_PHOTO_DOC_KEYWORDS =
-  /(passport|cert|transcript|nid|father|mother|form|cv|resume|medical|physical\s*exam|criminal|police|english|proficiency|duolingo|ielts|toefl|pte|\bmoi\b|csca|score\s*report|bank|statement|birth|receipt|invoice|application|study\s*plan|recommendation|signature)/i;
+  /(passport|cert|transcript|nid|father|mother|form|cv|resume|medical|physical\s*exam|criminal|police|english|proficiency|duolingo|ielts|toefl|pte|\bmoi\b|csca|score\s*report|visa|residence\s*permit|在读|签证|居留|bank|statement|birth|receipt|invoice|application|study\s*plan|recommendation|signature)/i;
 
 export function isStudentPhotoFilename(fileName: string): boolean {
   const base = fileName.replace(/\.[^.]+$/, '').toLowerCase();

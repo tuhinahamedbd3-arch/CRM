@@ -621,6 +621,44 @@ function hasHighlightedRunInXml(xml: string): boolean {
   return runMatches.some((runXml) => hasWordHighlightMarker(runXml));
 }
 
+function isCheckboxSymTag(symTag: string): boolean {
+  const font = (symTag.match(/\bw:font=["']([^"']+)["']/i)?.[1] || '').toLowerCase();
+  const ch = (symTag.match(/\bw:char=["']([^"']+)["']/i)?.[1] || '').toUpperCase();
+  if (!ch) return false;
+  if (/^(?:2610|2611|2612|25A1|2713|2714)$/.test(ch)) {
+    return true;
+  }
+  if (/wingdings\s*2/.test(font)) {
+    return /^(?:00A3|F0A3|00A2|F0A2|0052|F052|0050|F050|0051|F051|0053|F053|0054|F054)$/.test(ch);
+  }
+  if (/wingdings/.test(font)) {
+    return /^(?:00A8|F0A8|006F|F06F|00FE|F0FE|00FD|F0FD|00FC|F0FC)$/.test(ch);
+  }
+  return false;
+}
+
+function getCheckboxSymToggledChar(symTag: string, shouldCheck: boolean): string {
+  const font = (symTag.match(/\bw:font=["']([^"']+)["']/i)?.[1] || '').toLowerCase();
+  const ch = (symTag.match(/\bw:char=["']([^"']+)["']/i)?.[1] || '').toUpperCase();
+  const useF0 = ch.startsWith('F0');
+  if (ch === '2610' || ch === '2611' || ch === '2612') {
+    return shouldCheck ? '2611' : '2610';
+  }
+  if (/wingdings\s*2/.test(font)) {
+    return shouldCheck ? (useF0 ? 'F052' : '0052') : (useF0 ? 'F0A3' : '00A3');
+  }
+  if (/wingdings/.test(font)) {
+    return shouldCheck ? (useF0 ? 'F0FE' : '00FE') : (useF0 ? 'F0A8' : '00A8');
+  }
+  return shouldCheck ? '0052' : '00A3';
+}
+
+function hasDocxCheckboxMarkup(xml: string): boolean {
+  if (/<w:checkBox\b|<w14:checkbox\b|[☐□☑☒✔✓■]/i.test(xml)) return true;
+  const syms = xml.match(/<w:sym\b[^>]*>/gi);
+  return Boolean(syms && syms.some(isCheckboxSymTag));
+}
+
 function hasBlankUnderscoreOrBracket(text: string): boolean {
   return /_{3,}|\[\s*\]|\(\s{2,}\)|：\s*$|:\s*$/.test(text);
 }
@@ -776,12 +814,26 @@ function extractXmlContainerSlice(
 function resolveContextualFieldKey(
   rawLabel: string,
   sectionCtx: string,
-  afterUnit = ''
+  afterUnit = '',
+  rowHint?: {
+    rowRole?: 'father' | 'mother' | 'spouse' | 'sister' | 'brother' | '';
+    dataRowIdx?: number;
+  }
 ): string {
   const s = (rawLabel || '').toLowerCase().trim();
-  if (!s) return 'custom';
+  const after = (afterUnit || '').trim().toLowerCase();
+  if (!s && !after) return 'custom';
   if (/教派|\bsect\b/.test(s)) return 'custom';
   if (sectionCtx === 'china_history') {
+    if (/^(?:months?\s*\/\s*years?|months?|years?)\b/.test(after) || /months?\s*\/\s*years?/.test(s)) {
+      return 'chineseStudyDuration';
+    }
+    if (/^(?:country|国家)(?:\b|[,，\s]|$)/.test(after) || /(?:studied|in)\s*$/.test(s) && /country/.test(after)) {
+      return 'chineseStudyCountry';
+    }
+    if (/^(?:city|城市)(?:\b|[,，\s]|$)/.test(after) || /city|城市/.test(s)) {
+      return 'chineseStudyCity';
+    }
     return 'custom';
   }
   if (sectionCtx === 'inconsistent_address') {
@@ -797,8 +849,30 @@ function resolveContextualFieldKey(
     }
     return 'custom';
   }
+  if (sectionCtx === 'birthplace') {
+    if (/^(?:city|城市)(?:\b|[:：\s,，]|$)/.test(after) || /城市|\bcity\b/.test(s)) {
+      return 'birthCity';
+    }
+    if (/^(?:country|国家)(?:\b|[:：\s,，]|$)/.test(after) || /国家|\bcountry\b/.test(s)) {
+      return 'birthCountry';
+    }
+    if (/place\s*of\s*birth|出生地/.test(s)) return 'placeOfBirth';
+  }
+  if (sectionCtx === 'work_experience') {
+    const rowIdx = rowHint?.dataRowIdx ?? 0;
+    const prefix = rowIdx === 0 ? 'workExp1' : rowIdx === 1 ? 'workExp2' : '';
+    if (!prefix) return 'clearMask';
+    if (/起止时间|time|from\s*\/?\s*to|duration|date|期间/.test(s)) return `${prefix}Duration`;
+    if (/工作单位|company|institution|employer|unit|organization/.test(s)) return `${prefix}Company`;
+    if (/从事工作|work\s*engaged|business|field|industry|duty/.test(s)) return `${prefix}Work`;
+    if (/职务|position|title|post|role/.test(s)) return `${prefix}Position`;
+    if (/成绩|获奖|achievement|award/.test(s)) return `${prefix}Achievements`;
+    return 'clearMask';
+  }
   if (sectionCtx === 'referee') {
     if (/姓名|\bname\b/.test(s)) return 'refereeName';
+    if (/nationality|国籍/.test(s)) return 'refereeNationality';
+    if (/电话.*邮箱|邮箱.*电话|tel\s*&?\s*e?-?mail|phone.*email/.test(s)) return 'refereeContactCombined';
     if (/机构|inst|org|unit|company|school/.test(s)) return 'refereeInstitution';
     if (/职务|title|relation|position/.test(s)) return 'refereeTitle';
     if (/电话|tel|phone|mobile/.test(s)) return 'refereePhone';
@@ -806,14 +880,40 @@ function resolveContextualFieldKey(
     if (/address|地址/.test(s)) return 'refereeAddress';
   }
   if (sectionCtx === 'emergency') {
-    if (/关系|relationship|relation/.test(s)) return 'sponsorRelation';
-    if (/电话|tel|phone|mobile/.test(s)) return 'fatherPhone';
-    if (/email|wechat|邮箱|微信/.test(s)) return 'fatherEmail';
-    if (/address|地址/.test(s)) return 'fatherAddress';
-    if (/姓名|\bname\b/.test(s)) return 'fatherName';
+    const isSecond = (rowHint?.dataRowIdx ?? 0) === 1;
+    const isExtra = (rowHint?.dataRowIdx ?? 0) >= 2;
+    if (isExtra) return 'clearMask';
+    const famPrefix = isSecond ? 'mother' : 'father';
+    if (/关系|relationship|relation/.test(s)) return isSecond ? 'motherRelation' : 'sponsorRelation';
+    if (/nationality|国籍/.test(s)) return isSecond ? 'motherNationality' : 'fatherNationality';
+    if (/电话.*邮箱|邮箱.*电话|tel\s*&?\s*e?-?mail|phone.*email/.test(s)) {
+      return `${famPrefix}ContactCombined`;
+    }
+    if (/机构|公司|工作|inst|org|unit|company|employer/.test(s)) return `${famPrefix}Organization`;
+    if (/职务|职业|position|occup|title/.test(s)) return `${famPrefix}Occupation`;
+    if (/电话|tel|phone|mobile/.test(s)) return `${famPrefix}Phone`;
+    if (/email|wechat|邮箱|微信/.test(s)) return `${famPrefix}Email`;
+    if (/address|地址/.test(s)) return `${famPrefix}Address`;
+    if (/姓名|\bname\b/.test(s)) return `${famPrefix}Name`;
+  }
+  if (sectionCtx === 'family') {
+    const role = rowHint?.rowRole || '';
+    if (role === 'spouse' || role === 'sister' || role === 'brother') {
+      if (/姓名|\bname\b/.test(s)) return `${role}Name`;
+      if (/年龄|\bage\b/.test(s)) return `${role}Age`;
+      if (/工作|学习|单位|company|institution|org|employer/.test(s)) return `${role}Organization`;
+      if (/职业|职务|occup|position|job/.test(s)) return `${role}Occupation`;
+      if (/电话.*邮箱|邮箱.*电话|tel\s*&?\s*e?-?mail|phone.*email|tel|email|电话|邮箱/.test(s)) {
+        return `${role}ContactCombined`;
+      }
+      return 'clearMask';
+    }
+    const targetCtx = role === 'mother' ? 'mother' : role === 'father' ? 'father' : '';
+    if (targetCtx) {
+      return resolveContextualFieldKey(rawLabel, targetCtx, afterUnit, rowHint);
+    }
   }
   if (sectionCtx === 'father') {
-    const after = (afterUnit || '').trim().toLowerCase();
     const afterUnitKind = /^(?:年|year\b|\/?\s*y(?:\b|\/|$))/.test(after)
       ? 'year'
       : /^(?:月|month\b|\/?\s*m(?:\b|\/|$))/.test(after)
@@ -821,7 +921,7 @@ function resolveContextualFieldKey(
       : /^(?:日|day\b|\/?\s*d(?:\b|\/|$))/.test(after)
       ? 'day'
       : '';
-    if (/nationality|国籍/.test(s)) return 'nationality';
+    if (/nationality|国籍/.test(s)) return 'fatherNationality';
     if (/与申请者的关系|与被监护人的关系|relationship|relation/.test(s)) return 'sponsorRelation';
     if (/出生|birth|\bdob(?:\b|\d)/.test(s)) {
       if (afterUnitKind === 'year') return 'fatherDobYear';
@@ -829,9 +929,11 @@ function resolveContextualFieldKey(
       if (afterUnitKind === 'day') return 'fatherDobDay';
       return 'fatherDob';
     }
+    if (/年龄|\bage\b/.test(s)) return 'fatherAge';
     if (/passport|id\s*(?:card|number|no)|护照|身份证|证件/.test(s)) return 'fatherIdOrPassport';
-    if (/occup|职业/.test(s)) return 'fatherOccupation';
-    if (/work\s*unit|employer|company|工作单位|公司/.test(s)) return 'fatherOrganization';
+    if (/电话.*邮箱|邮箱.*电话|tel\s*&?\s*e?-?mail|phone.*email/.test(s)) return 'fatherContactCombined';
+    if (/occup|职业|职务|position/.test(s)) return 'fatherOccupation';
+    if (/work\s*unit|employer|company|institution|工作单位|工作\/学习单位|公司/.test(s)) return 'fatherOrganization';
     if (/tel|phone|mobile|电话|手机|联系电话/.test(s)) return 'fatherPhone';
     if (/email|e-mail|wechat|邮箱|微信/.test(s)) return 'fatherEmail';
     if (/address|地址|住址/.test(s)) return 'fatherAddress';
@@ -839,26 +941,37 @@ function resolveContextualFieldKey(
   }
   if (sectionCtx === 'mother') {
     if (/关系|relationship|relation/.test(s)) return 'motherRelation';
+    if (/nationality|国籍/.test(s)) return 'motherNationality';
+    if (/年龄|\bage\b/.test(s)) return 'motherAge';
     if (/passport|id\s*(?:card|number|no)|护照|身份证|证件/.test(s)) return 'motherIdOrPassport';
     if (/出生|birth|\bdob(?:\b|\d)/.test(s)) return 'motherDob';
-    if (/occup|职业/.test(s)) return 'motherOccupation';
-    if (/work\s*unit|employer|company|工作单位|公司/.test(s)) return 'motherOrganization';
+    if (/电话.*邮箱|邮箱.*电话|tel\s*&?\s*e?-?mail|phone.*email/.test(s)) return 'motherContactCombined';
+    if (/occup|职业|职务|position/.test(s)) return 'motherOccupation';
+    if (/work\s*unit|employer|company|institution|工作单位|工作\/学习单位|公司/.test(s)) return 'motherOrganization';
     if (/tel|phone|mobile|电话|手机|联系电话/.test(s)) return 'motherPhone';
     if (/email|e-mail|wechat|邮箱|微信/.test(s)) return 'motherEmail';
     if (/address|地址|住址/.test(s)) return 'motherAddress';
     if (/姓名|\bname\b/.test(s)) return 'motherName';
   }
   if (sectionCtx === 'education') {
-    if (/学校|\binstitution\b/.test(s)) return 'seniorHighSchool';
-    if (/diploma|所获证书|学位/.test(s)) return 'seniorHighDiploma';
-    if (/duration|在校时间/.test(s)) {
-      const after = (afterUnit || '').trim().toLowerCase();
+    const rowIdx = rowHint?.dataRowIdx ?? 0;
+    if (rowIdx >= 2) {
+      return 'clearMask';
+    }
+    const isJunior = rowIdx === 1;
+    if (/学校|\binstitutions?\b/.test(s)) return isJunior ? 'juniorHighSchool' : 'seniorHighSchool';
+    if (/主修专业|fields?\s*of\s*study|\bmajor\b/.test(s)) return isJunior ? 'juniorHighMajor' : 'seniorHighMajor';
+    if (/所获证书|学位|qualifications?\s*obtained|diploma|certificate/.test(s)) {
+      return isJunior ? 'juniorHighStatus' : 'seniorHighDiploma';
+    }
+    if (/学术成就|获奖|achievements?|awards?/.test(s)) return 'educationAchievement';
+    if (/duration|在校时间|years\s*attended|from\s*\/?\s*to/.test(s)) {
       const afterUnitKind = /^(?:年|year\b|\/?\s*y(?:\b|\/|$))/.test(after)
         ? 'year'
         : /^(?:月|month\b|\/?\s*m(?:\b|\/|$))/.test(after)
         ? 'month'
         : '';
-      if (afterUnitKind) {
+      if (afterUnitKind && !isJunior) {
         const isEnd = /(?:至|\bto\b)/.test(s);
         return afterUnitKind === 'year'
           ? isEnd
@@ -868,11 +981,14 @@ function resolveContextualFieldKey(
           ? 'seniorHighEndMonth'
           : 'seniorHighStartMonth';
       }
-      return 'seniorHighDuration';
+      return isJunior ? 'juniorHighDuration' : 'seniorHighDuration';
     }
   }
   if (sectionCtx === 'permanent_address') {
-    if (/phone\s*number|tel|电话/.test(s)) return 'phone';
+    if (/^(?:city|城市)(?:\b|[,，\s]|$)/.test(after)) return 'addressCity';
+    if (/^(?:country|国家)(?:\b|[,，\s]|$)/.test(after)) return 'country';
+    if (/^(?:address|addr|地址|住址)/i.test(s) && !/tel|phone|电话/.test(s)) return 'address';
+    if (/phone\s*number|tel|电话/.test(s) && !/address|住址|地址/.test(s)) return 'phone';
     if (/email|e-mail|邮箱/.test(s)) return 'email';
     if (/postal|zip|邮编/.test(s)) return 'addressZip';
     if (/province|state|省/.test(s)) return 'addressProvince';
@@ -896,14 +1012,18 @@ function resolveContextualFieldKey(
 function advanceDocxSectionContext(text: string, curCtx: string): string {
   const s = (text || '').toLowerCase();
   if (/申请者基本资料|申请人基本资料|basic\s*information\s*of\s*the\s*applicant|applicant\s*information/.test(s)) return 'basic';
+  if (/chinese\s*embassy\s*\/?\s*consulate|中国驻外使领馆/.test(s)) return 'basic';
   if (/declaration|声明|郑重声明|担保人声明/.test(s)) return 'basic';
-  if (/永久通[讯信]地址|permanent\s*address/.test(s)) return 'permanent_address';
+  if (/永久通[讯信]地址|permanent\s*address|本国永久住址/.test(s)) return 'permanent_address';
   if (/if\s*inconsistent,\s*please\s*specify|如不一致请写明/.test(s)) return 'inconsistent_address';
-  if (/申请者最后受教育情况|申请人最后受教育情况|latest\s*education\s*background/.test(s)) return 'education';
-  if (/是否曾在华学习或工作过|studied\s*\/\s*worked\s*in\s*china/.test(s)) return 'china_history';
-  if (/推荐人信息|information\s*of\s*referees/.test(s)) return 'referee';
-  if (/经济担保人或机构|source\s*of\s*financial\s*support/.test(s)) return 'financial';
-  if (/紧急联系人|emergency\s*contact/.test(s)) return 'emergency';
+  if (/工作经历|work\s*experience|employment\s*history/.test(s)) return 'work_experience';
+  if (/受教育情况|教育背景|申请者最后受教育情况|申请人最后受教育情况|education\s*background|educational\s*background/.test(s)) return 'education';
+  if (/是否曾在华学习或工作过|studied\s*\/\s*worked\s*in\s*china|是否学过汉语|have\s*you\s*ever\s*studied\s*chinese/.test(s)) return 'china_history';
+  if (/推荐人信息|推荐人情况|information\s*of\s*referees|person\s*who\s*recommends|recommender/.test(s)) return 'referee';
+  if (/学习期间紧急|紧急事件联系人|紧急联系人|emergency\s*contact|contact\s*in\s*case\s*of\s*emergency/.test(s)) return 'emergency';
+  if (/亲属情况|family\s*members|family\s*background/.test(s)) return 'family';
+  if (/特长及爱好|special\s*skills\s*or\s*interests|语言能力|language\s*proficiency/.test(s)) return 'other';
+  if (/经济担保人或机构|source\s*of\s*financial\s*support|financial\s*support\s*will\s*be\s*provided/.test(s)) return 'financial';
   if (
     /父亲姓名|father[\u2019']?s\s*name|sponsor\s*information|guardian[\u2019']?s\s*personal\s*information|监护人资料|担保人信息|经济担保人信息/.test(
       s
@@ -915,7 +1035,7 @@ function advanceDocxSectionContext(text: string, curCtx: string): string {
   if (/家庭年总收入|annual\s*income|financial\s*information|兴趣爱好|hobbies\s*and\s*interests|申请人保证|i\s*hereby\s*affirm/.test(s)) {
     return 'other';
   }
-  if (/语言熟悉程度|language\s*proficiency|申请类别|本科项目|研究生项目|非学历项目|申请来华时间/.test(s)) {
+  if (/语言熟悉程度|申请类别|本科项目|研究生项目|非学历项目|申请来华时间/.test(s)) {
     return 'application';
   }
   return curCtx;
@@ -1042,8 +1162,12 @@ function cleanInlineLabelCandidate(raw: string): string {
 }
 
 function isPureSectionHeaderText(raw: string): boolean {
-  return /^(?:推荐人信息|information\s*of\s*referees|经济担保人或机构|source\s*of\s*financial\s*support|紧急联系人|emergency\s*contact|申请者基本资料|basic\s*information|永久通讯地址|permanent\s*address|申请者最后受教育情况|latest\s*education)/i.test(
-    (raw || '').replace(/[:：]\s*$/, '').trim()
+  const cleaned = (raw || '')
+    .replace(/^[\s●•◆▪○■□▶►▸★☆※\d.、()（）-]+/, '')
+    .replace(/[:：]\s*$/, '')
+    .trim();
+  return /^(?:推荐人信息|推荐人情况|information\s*of\s*referees|the\s*person\s*who\s*recommends\s*you\s*to\s*apply|经济担保人或机构|source\s*of\s*financial\s*support|紧急联系人|学习期间紧急事件联系人|emergency\s*contact|申请者基本资料|申请人基本资料|basic\s*information|永久通[讯信]地址|permanent\s*address|申请者最后受教育情况|申请人最后受教育情况|latest\s*education|education\s*background|work\s*experience|工作经历|family\s*members|申请人亲属情况)/i.test(
+    cleaned
   );
 }
 
@@ -1099,7 +1223,7 @@ function extractInlineSlotsFromParagraphXml(
 
   let workingMarked = extractTextWithBlankMarkersFromXmlFragment(pXml);
   let workingPlain = plainText;
-  const hasCb = /<w:checkBox\b|<w14:checkbox\b|[☐□☑☒✔✓■]/i.test(pXml);
+  const hasCb = hasDocxCheckboxMarkup(pXml);
 
   // 2. Lines with checkboxes: NEVER emit checkbox slots, ONLY keep non-checkbox labeled fields on left/right (e.g. "Nationality ___" or "Religion ___")
   if (hasCb) {
@@ -1131,6 +1255,10 @@ function extractInlineSlotsFromParagraphXml(
       if (mStart < prevEnd) continue;
       const marker = bm[1];
       const segmentBefore = workingMarked.slice(prevEnd, mStart);
+      const afterBlankRaw = workingMarked
+        .slice(mStart + marker.length)
+        .replace(/^[\s\u00A0_]+/, '')
+        .slice(0, 40);
       prevEnd = mStart + marker.length;
 
       // Skip false trailing marker when sample value was already right after "Country: REPUBLIQUE DE GUINEE [___]" unless there is an actual empty blank
@@ -1140,7 +1268,7 @@ function extractInlineSlotsFromParagraphXml(
       // If segmentBefore ended with "Label: SAMPLE_VAL" AND next marker was just trailing padding spaces, split out ONLY "Label:" and handle trailing values cleanly!
       const colonValM = cleanedSeg.match(/^([\s\S]{2,45}[:：])\s*([A-Za-z0-9@.+,'/ -]{2,})$/);
       const labelRaw = colonValM ? colonValM[1].replace(/[:：]\s*$/, '').trim() : cleanedSeg;
-      const key = resolveContextualFieldKey(labelRaw, sectionCtx);
+      const key = resolveContextualFieldKey(labelRaw, sectionCtx, afterBlankRaw);
       if (key === 'custom') continue;
 
       if (colonValM && colonValM[2].trim()) {
@@ -1391,6 +1519,34 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
     const tableRows: DocxCellPreview[][] = [];
     const vMergeColText: string[] = [];
     let tblSectionCtx = docSectionCtx;
+    let activeColHeaders: Array<{ gridStart: number; gridEnd: number; text: string }> = [];
+    let sectionDataRowIdx = 0;
+
+    const isColumnHeaderCellText = (txt: string): boolean => {
+      const t = txt.trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!t || t.length > 90) return false;
+      return (
+        /^(?:(?:姓名|name)|(?:年龄|age)|(?:国籍|nationality)|(?:职业|occup\w*)|(?:职务|position)|(?:工作\/学习单位|工作单位|工作机构|公司|单位|学校|institutions?|company\/institution|institution\/company)|(?:联系电话和邮箱|tel\s*&?\s*e?-?mail)|(?:在校时间|起止时间|years?\s*attended(?:\s*\(from\/to\))?|time\s*\(from\/to\))|(?:主修专业|从事工作|fields?\s*of\s*study|work\s*engaged)|(?:所获证书、学位|所获证书|qualifications?\s*obtained)|(?:学术成就\/获奖情况|工作成绩\/获奖情况|academic\s*achievements\/awards|achievements\/awards))$/i.test(
+          t
+        ) ||
+        (/[\u4e00-\u9fa5]/.test(t) &&
+          /(?:姓名\s*name|年龄\s*age|国籍\s*nationality|职业\s*occup|职务\s*position|工作\/学习单位|工作单位|工作机构|学校\s*inst|联系电话和邮箱|在校时间|起止时间|主修专业|从事工作|所获证书|学术成就|工作成绩)/i.test(
+            t
+          ))
+      );
+    };
+
+    const detectFamilyRowRole = (
+      txt: string
+    ): 'father' | 'mother' | 'spouse' | 'sister' | 'brother' | '' => {
+      const t = txt.trim().toLowerCase();
+      if (/^(?:father|父亲|dad)$/i.test(t)) return 'father';
+      if (/^(?:mother|母亲|mom)$/i.test(t)) return 'mother';
+      if (/^(?:spouse|配偶|丈夫|妻子)$/i.test(t)) return 'spouse';
+      if (/^(?:sister|姐妹|姐姐|妹妹)$/i.test(t)) return 'sister';
+      if (/^(?:brother|兄弟|哥哥|弟弟)$/i.test(t)) return 'brother';
+      return '';
+    };
 
     for (let rIdx = 0; rIdx < rowNodes.length; rIdx++) {
       const trXml = rowNodes[rIdx].xml;
@@ -1435,16 +1591,17 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
         const tcPr = directTcXml.match(/<w:tcPr\b[\s\S]*?<\/w:tcPr>/i)?.[0] || '';
         const isVMergeRestart = /<w:vMerge\b[^>]*w:val=["']restart["']/i.test(tcPr);
         const isVMergeContinue = !isVMergeRestart && /<w:vMerge\b/i.test(tcPr);
-        const gridCol = gridColCursor;
-        gridColCursor += colSpan;
+        const gridStart = gridColCursor;
+        const gridEnd = gridColCursor + colSpan;
+        gridColCursor = gridEnd;
 
         let inheritedVMergeText = '';
         if (isVMergeRestart) {
-          for (let g = gridCol; g < gridCol + colSpan; g++) vMergeColText[g] = text;
+          for (let g = gridStart; g < gridEnd; g++) vMergeColText[g] = text;
         } else if (isVMergeContinue) {
-          inheritedVMergeText = vMergeColText[gridCol] || '';
+          inheritedVMergeText = vMergeColText[gridStart] || '';
         } else {
-          for (let g = gridCol; g < gridCol + colSpan; g++) vMergeColText[g] = '';
+          for (let g = gridStart; g < gridEnd; g++) vMergeColText[g] = '';
         }
 
         const effectiveText = text || inheritedVMergeText;
@@ -1456,26 +1613,81 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
           text,
           markedText,
           colSpan,
+          gridStart,
+          gridEnd,
           isVMergeRestart,
           isVMergeContinue,
           inheritedVMergeText,
         };
       });
 
+      const prevTblSectionCtx = tblSectionCtx;
       const nextRowSec = advanceDocxSectionContext(rowMergedContext, tblSectionCtx);
-      // Reset back from emergency/father/mother if row introduces unrelated section headers (keep Sponsor/Guardian sub-rows alive)
-      if (
-        nextRowSec === tblSectionCtx &&
+      if (nextRowSec !== prevTblSectionCtx) {
+        activeColHeaders = [];
+        sectionDataRowIdx = 0;
+        tblSectionCtx = nextRowSec;
+      } else if (
         (tblSectionCtx === 'emergency' || tblSectionCtx === 'father' || tblSectionCtx === 'mother') &&
+        activeColHeaders.length === 0 &&
         rowMergedContext.trim() &&
-        !/emergency\s*contact|紧急联系人|关系|relationship|relation|tel|phone|mobile|电话|手机|email|wechat|邮箱|姓名|name|父亲|母亲|sponsor|guardian|担保人|监护|nationality|国籍|passport|id\s*(?:card|number|no)|身份证|护照|occup|职业|company|work\s*unit|employer|单位|address|地址|住址|dob|birth|出生|sex|gender|性别/i.test(
+        !/emergency\s*contact|紧急联系人|紧急事件|关系|relationship|relation|tel|phone|mobile|电话|手机|email|wechat|邮箱|姓名|name|父亲|母亲|father|mother|spouse|sister|brother|sponsor|guardian|担保人|监护|nationality|国籍|passport|id\s*(?:card|number|no)|身份证|护照|occup|职业|职务|position|company|work\s*unit|employer|单位|机构|address|地址|住址|dob|birth|出生|sex|gender|性别/i.test(
           rowMergedContext
         )
       ) {
         tblSectionCtx = 'basic';
-      } else {
-        tblSectionCtx = nextRowSec;
       }
+
+      const headerMatchCount = cellMeta.filter((m) => isColumnHeaderCellText(m.text)).length;
+      const isSectionBannerRow =
+        cellMeta.length === 1 &&
+        cellMeta[0].colSpan >= 3 &&
+        rowMergedContext.trim().length > 0;
+      const isColumnHeaderRow =
+        cellMeta.length >= 3 && headerMatchCount >= 3 && !isSectionBannerRow;
+
+      if (isColumnHeaderRow) {
+        activeColHeaders = cellMeta
+          .filter((m) => m.text.trim().length > 0)
+          .map((m) => ({
+            gridStart: m.gridStart,
+            gridEnd: m.gridEnd,
+            text: m.text.trim(),
+          }));
+        sectionDataRowIdx = 0;
+      } else if (isSectionBannerRow) {
+        activeColHeaders = [];
+        sectionDataRowIdx = 0;
+      }
+
+      const rowRole =
+        tblSectionCtx === 'family' || detectFamilyRowRole(cellMeta[0]?.text || '')
+          ? detectFamilyRowRole(cellMeta[0]?.text || '')
+          : '';
+      const isColumnarDataRow =
+        activeColHeaders.length >= 3 &&
+        !isColumnHeaderRow &&
+        !isSectionBannerRow &&
+        (tblSectionCtx === 'education' ||
+          tblSectionCtx === 'work_experience' ||
+          tblSectionCtx === 'family' ||
+          tblSectionCtx === 'referee' ||
+          tblSectionCtx === 'emergency');
+      const currentDataRowIdx = isColumnarDataRow ? sectionDataRowIdx : 0;
+
+      const getAlignedColHeader = (gridStart: number, gridEnd: number): string => {
+        if (!isColumnarDataRow || activeColHeaders.length === 0) return '';
+        let bestText = '';
+        let bestOverlap = 0;
+        for (const h of activeColHeaders) {
+          const overlap = Math.min(gridEnd, h.gridEnd) - Math.max(gridStart, h.gridStart);
+          if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            bestText = h.text;
+          }
+        }
+        return bestText;
+      };
 
       const rowPreview: DocxCellPreview[] = [];
 
@@ -1488,6 +1700,8 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
           text,
           markedText,
           colSpan,
+          gridStart,
+          gridEnd,
           isVMergeRestart,
           isVMergeContinue,
         } = meta;
@@ -1495,16 +1709,20 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
         const hasNestedStructures = nestedNodes.length > 0;
         const hasEmbeddedImage = /<w:drawing\b|<w:pict\b|<v:imagedata\b/i.test(directTcXml);
         const hasPortraitPhoto = isPortraitOrPhotoFrameXml(directTcXml) && /<a:blip\b|<v:imagedata\b/i.test(directTcXml);
-        const hasCheckboxXml = /<w:checkBox\b|<w14:checkbox\b|[☐□☑☒✔✓■]/i.test(directTcXml);
+        const hasCheckboxXml = hasDocxCheckboxMarkup(directTcXml);
 
         const hasHighlight = hasHighlightedRunInXml(directTcXml);
         const hasBlank = hasBlankUnderscoreOrBracket(text) || markedText.includes('[___]');
         const isEmpty = text.length === 0;
 
         const prevCellText = cIdx > 0 ? rowPreview[cIdx - 1]?.text || '' : '';
+        const alignedColHeader = getAlignedColHeader(gridStart, gridEnd);
         const aboveCellText =
-          rIdx > 0 && tableRows[rIdx - 1]?.[cIdx] ? tableRows[rIdx - 1][cIdx].text : '';
-        const contextHint = [prevCellText, aboveCellText].filter(Boolean).join(' | ');
+          alignedColHeader ||
+          (rIdx > 0 && tableRows[rIdx - 1]?.[cIdx] ? tableRows[rIdx - 1][cIdx].text : '');
+        const contextHint = [alignedColHeader || prevCellText, aboveCellText]
+          .filter(Boolean)
+          .join(' | ');
         const locator = `${tblPrefix}:r:${rIdx}:c:${cIdx}`;
 
         const tcNoTblXml = maskXmlSubtrees(tcXml, ['w:tbl'], tcStartOffset).maskedXml;
@@ -1566,11 +1784,66 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
           /日期|\bdate\b/i.test(rowMergedContext) &&
           !/birth|dob|出生|valid|expir|issue/i.test(rowMergedContext);
 
-        const highlightedParaCount = directParagraphs.filter((p) => p.hasHighlight).length;
         const isAgencyFixedPermanentBlock =
           /guangzhou|guangdong|广州市越秀区|mmarufbd@|\+8618613114366/i.test(text);
 
-        if (isStandalonePhotoCell) {
+        const isGenderOrMaritalCheckboxCell =
+          hasCheckboxXml &&
+          directParagraphs.length <= 4 &&
+          (/性别|gender|\bsex\b/i.test(`${prevCellText} ${text}`) ||
+            /男.*male|女.*female/i.test(text) ||
+            /婚姻|marital/i.test(`${prevCellText} ${text}`) ||
+            /单身.*single|已婚.*married|未婚.*single/i.test(text) ||
+            /英文水平|english\s*proficiency|toefl|ielts/i.test(`${prevCellText} ${text}`));
+
+        const isBirthplaceCell =
+          /出生地|birth\s*place|place\s*of\s*birth/i.test(prevCellText) &&
+          (/城市|city/i.test(text) || /国家|country/i.test(text));
+        const cellEffectiveCtx = isBirthplaceCell ? 'birthplace' : tblSectionCtx;
+        const isFamilyRoleLabelCell = isColumnarDataRow && cIdx === 0 && Boolean(rowRole);
+
+        const resolveCellOrParaKey = (
+          primaryLabel: string,
+          afterText = ''
+        ): string => {
+          // 1. In columnar tables (Education, Work Experience, Family, Referee, Emergency), ALWAYS use grid-aligned colHeader first!
+          if (isColumnarDataRow && alignedColHeader) {
+            const colKey = resolveContextualFieldKey(alignedColHeader, tblSectionCtx, afterText, {
+              rowRole,
+              dataRowIdx: currentDataRowIdx,
+            });
+            if (colKey !== 'custom') return colKey;
+          }
+          // 2. Evaluate specific paragraph/inline label FIRST so prevCellText ("出生地" / "永久住址和电话") never overrides City/Country/Address!
+          if (primaryLabel && primaryLabel.trim().length >= 2) {
+            const directKey = resolveContextualFieldKey(primaryLabel, cellEffectiveCtx, afterText, {
+              rowRole,
+              dataRowIdx: currentDataRowIdx,
+            });
+            if (directKey !== 'custom') return directKey;
+          }
+          // 3. Fall back to prevCellText only if not a columnar data cell with a data-value neighbor
+          if (!isColumnarDataRow && prevCellText) {
+            const prevKey = resolveContextualFieldKey(
+              `${primaryLabel} ${prevCellText}`.trim(),
+              cellEffectiveCtx,
+              afterText,
+              { rowRole, dataRowIdx: currentDataRowIdx }
+            );
+            if (prevKey !== 'custom') return prevKey;
+          }
+          if (alignedColHeader) {
+            return resolveContextualFieldKey(alignedColHeader, cellEffectiveCtx, afterText, {
+              rowRole,
+              dataRowIdx: currentDataRowIdx,
+            });
+          }
+          return 'custom';
+        };
+
+        if (isColumnHeaderRow || isSectionBannerRow || isFamilyRoleLabelCell) {
+          // Printed headers and Father/Mother/Spouse/Sister/Brother row labels must never be overwritten!
+        } else if (isStandalonePhotoCell) {
           hasAnyPhotoSlot = true;
           suggestedSlots.push({
             id: `slot_${locator}`,
@@ -1587,19 +1860,11 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
           });
         } else if (isVMergeContinue && isEmpty && !hasHighlight && !hasEmbeddedImage) {
           // Merged vertical continuation cell (like rows 1-2 below top-right Photo box) must NEVER be treated as a separate field!
-        } else if (
-          directParagraphs.length <= 2 &&
-          highlightedParaCount <= 1 &&
-          hasHighlight &&
-          hasCheckboxXml &&
-          (/性别|gender|\bsex\b/i.test(`${prevCellText} ${text}`) ||
-            /婚姻|marital/i.test(`${prevCellText} ${text}`) ||
-            /英文水平|english\s*proficiency|toefl|ielts/i.test(`${prevCellText} ${text}`))
-        ) {
+        } else if (isGenderOrMaritalCheckboxCell) {
           const comboCb = `${prevCellText} ${text}`;
           const cbKey = /英文水平|english\s*proficiency|toefl|ielts/i.test(comboCb)
             ? 'englishCheckText'
-            : /婚姻|marital/i.test(comboCb)
+            : /婚姻|marital|单身|已婚|single|married/i.test(comboCb)
             ? 'maritalCheckText'
             : tblSectionCtx === 'father' || /guardian|sponsor|监护/i.test(comboCb)
             ? 'sponsorGenderCheckText'
@@ -1615,25 +1880,7 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
             docxReplaceMode: 'checkbox',
             detectedLabel: prevCellText.replace(/[:：\n]+/g, ' ').trim() || cbKey,
             mappedFieldKey: cbKey,
-            highlightSource: 'word_highlight',
-          });
-        } else if (
-          directParagraphs.length <= 2 &&
-          hasCheckboxXml &&
-          /英文水平|english\s*proficiency|toefl|ielts/i.test(`${prevCellText} ${text}`)
-        ) {
-          suggestedSlots.push({
-            id: `slot_${locator}`,
-            page: 1,
-            xPct: 0,
-            yPct: 0,
-            wPct: 0,
-            hPct: 0,
-            docxLocator: locator,
-            docxReplaceMode: 'checkbox',
-            detectedLabel: 'English Proficiency Checkbox',
-            mappedFieldKey: 'englishCheckText',
-            highlightSource: 'ai_detected',
+            highlightSource: hasHighlight ? 'word_highlight' : 'ai_detected',
           });
         } else if (isEnglishScoreRow && !hasNestedStructures) {
           suggestedSlots.push({
@@ -1692,11 +1939,9 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
             });
           }
         } else if (hasHighlight && directParagraphs.length >= 2) {
-          // Multi-paragraph table cell (e.g. Youjiang giant box, Beihang #1/#2, Form #2 Study Duration):
-          // scan each direct paragraph independently so section context and line highlights never cross-bleed!
-          let cellSecCtx = tblSectionCtx;
+          let cellSecCtx = cellEffectiveCtx;
           for (const pItem of directParagraphs) {
-            cellSecCtx = advanceDocxSectionContext(pItem.text, cellSecCtx);
+            cellSecCtx = isBirthplaceCell ? 'birthplace' : advanceDocxSectionContext(pItem.text, cellSecCtx);
             const pLoc = `${locator}:p:${pItem.pIdx}`;
             if (pItem.hasPortraitPhoto && (rIdx <= 4 || cellSecCtx === 'basic')) {
               hasAnyPhotoSlot = true;
@@ -1719,18 +1964,23 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
               if (pHlRuns.length >= 2) {
                 pHlRuns.forEach((grp, hlIdx) => {
                   const hlLoc = `${pLoc}:hl:${hlIdx}`;
-                  const immCtx = `${grp.contextBefore || prevCellText}`.trim();
+                  const immLbl = grp.contextBefore || '';
                   let mappedKey = resolveContextualFieldKey(
-                    `${immCtx} ${grp.text}`.trim(),
+                    immLbl,
                     cellSecCtx,
-                    grp.contextAfter
+                    grp.contextAfter,
+                    { rowRole, dataRowIdx: currentDataRowIdx }
                   );
                   if (mappedKey === 'custom' && grp.fullBefore) {
                     mappedKey = resolveContextualFieldKey(
-                      `${grp.fullBefore} ${prevCellText} ${grp.text}`.trim(),
+                      grp.fullBefore,
                       cellSecCtx,
-                      grp.contextAfter
+                      grp.contextAfter,
+                      { rowRole, dataRowIdx: currentDataRowIdx }
                     );
+                  }
+                  if (mappedKey === 'custom') {
+                    mappedKey = resolveCellOrParaKey(immLbl || grp.text, grp.contextAfter);
                   }
                   if (!mappedKey.startsWith('checkbox') && mappedKey !== 'genderCheckText') {
                     suggestedSlots.push({
@@ -1743,7 +1993,7 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
                       docxLocator: hlLoc,
                       docxTargetText: grp.text || undefined,
                       docxReplaceMode: 'auto',
-                      detectedLabel: grp.contextBefore || prevCellText || pItem.text.slice(0, 48),
+                      detectedLabel: grp.contextBefore || alignedColHeader || prevCellText || pItem.text.slice(0, 48),
                       mappedFieldKey: mappedKey,
                       highlightSource: 'word_highlight',
                     });
@@ -1751,20 +2001,30 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
                 });
               } else if (pHlRuns.length === 1) {
                 const sg = pHlRuns[0];
+                const paraCleanLbl = pItem.text.replace(/_{2,}/g, '').replace(/[:：]\s*$/, '').trim();
                 const label =
                   sg.contextBefore ||
-                  pItem.text.replace(/_{2,}/g, '').replace(/[:：]\s*$/, '').trim() ||
+                  (paraCleanLbl !== sg.text ? paraCleanLbl : '') ||
+                  alignedColHeader ||
                   prevCellText ||
                   aboveCellText;
                 let mappedKey = resolveContextualFieldKey(
-                  `${label} ${prevCellText}`.trim(),
+                  sg.contextBefore || (paraCleanLbl !== sg.text ? paraCleanLbl : ''),
                   cellSecCtx,
-                  `${sg.contextAfter} ${sg.text}`.trim()
+                  `${sg.contextAfter} ${sg.text}`.trim(),
+                  { rowRole, dataRowIdx: currentDataRowIdx }
                 );
                 if (mappedKey === 'custom' && sg.fullBefore) {
                   mappedKey = resolveContextualFieldKey(
-                    `${sg.fullBefore} ${prevCellText}`.trim(),
+                    sg.fullBefore,
                     cellSecCtx,
+                    `${sg.contextAfter} ${sg.text}`.trim(),
+                    { rowRole, dataRowIdx: currentDataRowIdx }
+                  );
+                }
+                if (mappedKey === 'custom') {
+                  mappedKey = resolveCellOrParaKey(
+                    sg.contextBefore || label,
                     `${sg.contextAfter} ${sg.text}`.trim()
                   );
                 }
@@ -1785,38 +2045,44 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
                   });
                 }
               }
-            } else if (highlightedParaCount < 2 && !(cellSecCtx === 'permanent_address' && isAgencyFixedPermanentBlock)) {
-              const inlineSlots = extractInlineSlotsFromParagraphXml(pItem.xml, pLoc, cellSecCtx, prevCellText);
+            } else if (
+              !(cellSecCtx === 'permanent_address' && isAgencyFixedPermanentBlock) &&
+              !(cellSecCtx === 'referee' && /malishaedu|\+8618613114366|mmarufbd@/i.test(pItem.text))
+            ) {
+              const inlineSlots = extractInlineSlotsFromParagraphXml(pItem.xml, pLoc, cellSecCtx, alignedColHeader || prevCellText);
               suggestedSlots.push(...inlineSlots);
             }
           }
         } else if (
           hasHighlight &&
-          !(hasCheckboxXml && !/[A-Za-z0-9]/.test(text.replace(/[☐□☑☒MaleFemaleYesNo]/gi, '')))
+          !(hasCheckboxXml && !/[A-Za-z0-9]/.test(text.replace(/[☐□☑☒✔✓■MaleFemaleYesNoSingleMarried]/gi, '')))
         ) {
           const hlRuns = extractHighlightedGroups(directTcXml);
           if (hlRuns.length >= 2) {
             hlRuns.forEach((grp, hlIdx) => {
               const hlLoc = `${locator}:hl:${hlIdx}`;
               const label =
-                grp.contextBefore || prevCellText || aboveCellText || `Highlighted #${hlIdx + 1}`;
+                grp.contextBefore || alignedColHeader || prevCellText || aboveCellText || `Highlighted #${hlIdx + 1}`;
               let mappedKey = resolveContextualFieldKey(
-                `${label} ${grp.text}`.trim(),
-                tblSectionCtx,
-                grp.contextAfter
+                grp.contextBefore || '',
+                cellEffectiveCtx,
+                grp.contextAfter,
+                { rowRole, dataRowIdx: currentDataRowIdx }
               );
               if (mappedKey === 'custom' && grp.fullBefore) {
                 mappedKey = resolveContextualFieldKey(
-                  `${grp.fullBefore} ${prevCellText} ${grp.text}`.trim(),
-                  tblSectionCtx,
-                  grp.contextAfter
+                  grp.fullBefore,
+                  cellEffectiveCtx,
+                  grp.contextAfter,
+                  { rowRole, dataRowIdx: currentDataRowIdx }
                 );
               }
               if (mappedKey === 'custom') {
                 const topicHead = text.split(/[:：]/)[0]?.trim() || '';
-                if (topicHead) {
-                  mappedKey = resolveContextualFieldKey(`${topicHead} ${label} ${grp.text}`, tblSectionCtx, grp.contextAfter);
-                }
+                mappedKey = resolveCellOrParaKey(
+                  `${topicHead} ${grp.contextBefore || ''}`.trim() || label,
+                  grp.contextAfter
+                );
               }
               if (!mappedKey.startsWith('checkbox') && mappedKey !== 'genderCheckText') {
                 suggestedSlots.push({
@@ -1839,20 +2105,18 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
             const singleGrp = hlRuns[0];
             const label =
               singleGrp.contextBefore ||
+              alignedColHeader ||
               prevCellText ||
               text.replace(/_{2,}/g, '').replace(/[:：]\s*$/, '').trim() ||
               aboveCellText ||
               `Table Row ${rIdx + 1} Col ${cIdx + 1}`;
-            const lookupLabel =
+            const specificInlineLabel =
               singleGrp.contextBefore &&
               !/^(?:from|to|自|至|y|m|d|no\.?)$/i.test(singleGrp.contextBefore.trim())
                 ? singleGrp.contextBefore
-                : prevCellText
-                ? `${prevCellText} ${singleGrp.contextBefore || ''}`.trim()
-                : label;
-            const mappedKey = resolveContextualFieldKey(
-              lookupLabel,
-              tblSectionCtx,
+                : '';
+            const mappedKey = resolveCellOrParaKey(
+              specificInlineLabel || (isColumnarDataRow ? alignedColHeader : ''),
               singleGrp.contextAfter || singleGrp.text
             );
             if (!mappedKey.startsWith('checkbox') && mappedKey !== 'genderCheckText') {
@@ -1871,6 +2135,32 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
                 highlightSource: 'word_highlight',
               });
             }
+          }
+        } else if (
+          !hasNestedStructures &&
+          isEmpty &&
+          !hasEmbeddedImage &&
+          isColumnarDataRow &&
+          alignedColHeader
+        ) {
+          const mappedKey = resolveContextualFieldKey(alignedColHeader, tblSectionCtx, '', {
+            rowRole,
+            dataRowIdx: currentDataRowIdx,
+          });
+          if (mappedKey !== 'custom' && mappedKey !== 'clearMask') {
+            suggestedSlots.push({
+              id: `slot_${locator}`,
+              page: 1,
+              xPct: 0,
+              yPct: 0,
+              wPct: 0,
+              hPct: 0,
+              docxLocator: locator,
+              docxReplaceMode: 'auto',
+              detectedLabel: alignedColHeader,
+              mappedFieldKey: mappedKey,
+              highlightSource: 'ai_detected',
+            });
           }
         } else if (
           !hasNestedStructures &&
@@ -1916,11 +2206,10 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
             /[:：]\s*$/.test(text);
 
           if (!cellIsPureLabelForNextCell) {
-            // Check paragraphs inside cell (handles both giant multi-paragraph cells like Youjiang AND multi-line cells like Xingtai)
-            let cellSecCtx = tblSectionCtx;
+            let cellSecCtx = cellEffectiveCtx;
             const useParaSubLoc = directParagraphs.length >= 2;
             for (const pItem of directParagraphs) {
-              cellSecCtx = advanceDocxSectionContext(pItem.text, cellSecCtx);
+              cellSecCtx = isBirthplaceCell ? 'birthplace' : advanceDocxSectionContext(pItem.text, cellSecCtx);
               const pLoc = useParaSubLoc ? `${locator}:p:${pItem.pIdx}` : locator;
               if (pItem.hasPortraitPhoto && (rIdx <= 4 || cellSecCtx === 'basic')) {
                 hasAnyPhotoSlot = true;
@@ -1938,9 +2227,46 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
                   highlightSource: 'ai_detected',
                 });
               }
-              if (!hasNestedStructures && !(cellSecCtx === 'permanent_address' && isAgencyFixedPermanentBlock)) {
-                const inlineSlots = extractInlineSlotsFromParagraphXml(pItem.xml, pLoc, cellSecCtx, prevCellText);
+              if (
+                !hasNestedStructures &&
+                !(cellSecCtx === 'permanent_address' && isAgencyFixedPermanentBlock) &&
+                !(cellSecCtx === 'referee' && /malishaedu|\+8618613114366|mmarufbd@/i.test(pItem.text))
+              ) {
+                const inlineSlots = extractInlineSlotsFromParagraphXml(pItem.xml, pLoc, cellSecCtx, alignedColHeader || prevCellText);
                 suggestedSlots.push(...inlineSlots);
+              }
+            }
+            // If non-empty unhighlighted cell in an active columnar data row (e.g. Father/Mother/Education/WorkExp/Emergency sample text) wasn't captured inline, map it via alignedColHeader!
+            // Keep unhighlighted non-empty referee rows (fixed agency referee blocks) untouched.
+            const alreadyCaptured = suggestedSlots.some(
+              (s) => s.docxLocator === locator || (s.docxLocator || '').startsWith(`${locator}:`)
+            );
+            if (
+              !alreadyCaptured &&
+              isColumnarDataRow &&
+              alignedColHeader &&
+              text.trim() &&
+              tblSectionCtx !== 'referee'
+            ) {
+              const colKey = resolveContextualFieldKey(alignedColHeader, tblSectionCtx, '', {
+                rowRole,
+                dataRowIdx: currentDataRowIdx,
+              });
+              if (colKey !== 'custom') {
+                suggestedSlots.push({
+                  id: `slot_${locator}`,
+                  page: 1,
+                  xPct: 0,
+                  yPct: 0,
+                  wPct: 0,
+                  hPct: 0,
+                  docxLocator: locator,
+                  docxTargetText: text.trim(),
+                  docxReplaceMode: 'auto',
+                  detectedLabel: alignedColHeader,
+                  mappedFieldKey: colKey,
+                  highlightSource: 'ai_detected',
+                });
               }
             }
           }
@@ -1965,6 +2291,10 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
         }
       }
 
+      if (isColumnarDataRow) {
+        sectionDataRowIdx++;
+      }
+
       tableRows.push(rowPreview);
       const rowSummary = rowPreview
         .map((c, cIndex) => {
@@ -1976,7 +2306,7 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
             Math.max(0, findOpenTagEnd(tcXmlForMeta, 0) + 1)
           );
           const hasImg = /<w:drawing\b|<w:pict\b|<v:imagedata\b/i.test(directMeta);
-          const hasCb = /<w:checkBox\b|<w14:checkbox\b|[☐□☑☒✔✓■]/i.test(directMeta);
+          const hasCb = hasDocxCheckboxMarkup(directMeta);
           const pNodes = extractDirectNodesByTags(directMeta, ['w:p'])
             .map((pNode, pIdx) => ({ pIdx, text: extractTextWithBlankMarkersFromXmlFragment(pNode.xml) }))
             .filter((p) => p.text.length > 0);
@@ -1984,6 +2314,8 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
             pNodes.length >= 2
               ? ` {${pNodes.map((p) => `p:${p.pIdx}="${p.text}"`).join('; ')}}`
               : '';
+          const colHdr = m ? getAlignedColHeader(m.gridStart, m.gridEnd) : '';
+          const colHdrNote = colHdr ? `[colHeader="${colHdr}"]` : '';
           const tags = [
             c.hasWordHighlight ? '(HIGHLIGHTED)' : '',
             hasImg ? '(HAS_EMBEDDED_PHOTO)' : '',
@@ -1993,7 +2325,7 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
           ]
             .filter(Boolean)
             .join('');
-          return `[${c.locator}] "${c.text || '<EMPTY>'}"${tags}${paraNote}`;
+          return `[${c.locator}]${colHdrNote} "${c.text || '<EMPTY>'}"${tags}${paraNote}`;
         })
         .join(' | ');
       textLines.push(rowSummary);
@@ -2039,7 +2371,7 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
         const markedText = extractTextWithBlankMarkersFromXmlFragment(directPXml);
         const hasHighlight = hasHighlightedRunInXml(directPXml);
         const hasBlank = hasBlankUnderscoreOrBracket(text) || markedText.includes('[___]');
-        const hasCb = /<w:checkBox\b|<w14:checkbox\b|[☐□☑☒✔✓■]/i.test(directPXml);
+        const hasCb = hasDocxCheckboxMarkup(directPXml);
         const hasFloatingPhotoFrame = !locPrefix && pIdx <= 12 && isPortraitOrPhotoFrameXml(directPXml);
 
         if (text) {
@@ -2197,21 +2529,15 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
     scanContainer(partInner, baseName, { p: 0, t: 0 });
   }
 
-  // Enforce Rule #5: keep explicitly highlighted Gender / Marital / English Proficiency checkboxes; drop all other checkboxes
+  // Enforce Rule #5: keep Gender / Marital / English Proficiency option-group checkboxes; drop arbitrary unrequested checkboxes
   const filteredSlots = suggestedSlots.filter((s) => {
-    const isHighlightedEditableCb =
-      s.highlightSource === 'word_highlight' &&
-      (s.mappedFieldKey === 'genderCheckText' ||
-        s.mappedFieldKey === 'sponsorGenderCheckText' ||
-        s.mappedFieldKey === 'maritalCheckText' ||
-        s.mappedFieldKey === 'englishCheckText');
-    if (isHighlightedEditableCb) return true;
-    return (
-      !s.mappedFieldKey.startsWith('checkbox') &&
-      s.mappedFieldKey !== 'genderCheckText' &&
-      s.mappedFieldKey !== 'sponsorGenderCheckText' &&
-      s.mappedFieldKey !== 'maritalCheckText'
-    );
+    const isManagedOptionCb =
+      s.mappedFieldKey === 'genderCheckText' ||
+      s.mappedFieldKey === 'sponsorGenderCheckText' ||
+      s.mappedFieldKey === 'maritalCheckText' ||
+      s.mappedFieldKey === 'englishCheckText';
+    if (isManagedOptionCb) return true;
+    return !s.mappedFieldKey.startsWith('checkbox');
   });
 
   return {
@@ -2245,6 +2571,7 @@ function extractHighlightedGroups(xml: string): Array<{
   let currentBefore = '';
   let currentFullBefore = '';
   let prevRunEnd = 0;
+  let pendingAfterIdx = -1;
 
   while ((m = runRegex.exec(maskedXml)) !== null) {
     const between = maskedXml.slice(prevRunEnd, m.index);
@@ -2261,6 +2588,7 @@ function extractHighlightedGroups(xml: string): Array<{
         inGroup = false;
         currentGroupText = '';
       }
+      pendingAfterIdx = -1;
       runningText = '';
       cumulativeText = '';
     }
@@ -2279,6 +2607,7 @@ function extractHighlightedGroups(xml: string): Array<{
     const runTxt = runRawTxt.trim();
     const isHl = hasWordHighlightMarker(runXml);
     if (isHl) {
+      pendingAfterIdx = -1;
       if (!inGroup) {
         inGroup = true;
         currentBefore = runningText.replace(/[:：]\s*$/, '').trim().slice(-64);
@@ -2297,9 +2626,13 @@ function extractHighlightedGroups(xml: string): Array<{
           contextAfter: runTxt.slice(0, 24),
           fullBefore: currentFullBefore,
         });
+        pendingAfterIdx = runTxt ? -1 : groups.length - 1;
         inGroup = false;
         currentGroupText = '';
         runningText = '';
+      } else if (pendingAfterIdx >= 0 && runTxt) {
+        groups[pendingAfterIdx].contextAfter = runTxt.slice(0, 24);
+        pendingAfterIdx = -1;
       }
       runningText += runRawTxt;
       cumulativeText += runRawTxt;
@@ -2337,6 +2670,22 @@ export function heuristicFieldMap(rawLabel: string, contextAfter = ''): string {
     : '';
 
   if (/photo|picture|portrait|照片/.test(s)) return 'studentPhoto';
+  if (/^(?:months?\s*\/\s*years?|months?|years?)(?:\b|$)/.test(after)) {
+    return 'chineseStudyDuration';
+  }
+  if (/^(?:city|城市)(?:\b|[,，\s]|$)/.test(after)) {
+    if (/studied/i.test(s)) return 'chineseStudyCity';
+    if (/embassy|consulate|签证|使领馆/i.test(s)) return 'addressCity';
+    return 'birthCity';
+  }
+  if (/^(?:country|国家)(?:\b|[,，\s]|$)/.test(after)) {
+    if (/studied/i.test(s)) return 'chineseStudyCountry';
+    if (/embassy|consulate|签证|使领馆/i.test(s)) return 'country';
+    return 'birthCountry';
+  }
+  if (/当前学习\/?工作单位|current\s*institution|enrolled\s*\/?\s*employed|present\s*(?:school|institution|work\s*unit)/.test(s)) {
+    return 'currentInstitution';
+  }
 
   // Beihang Form #5 (Recommendation for Admission)
   if (
@@ -2505,6 +2854,8 @@ export function heuristicFieldMap(rawLabel: string, contextAfter = ''): string {
   }
   if (/senior.*(dur|date|period)|在校时间|dates\s*of\s*attendance/.test(s)) return 'seniorHighDuration';
   if (/senior.*(major|subj)|certificate\s*or\s*diploma/.test(s)) return 'seniorHighStatus';
+  if (/^(?:城市|city)\s*[:：]?$/i.test(s.trim())) return 'birthCity';
+  if (/^(?:国家|country)\s*[:：]?$/i.test(s.trim())) return 'birthCountry';
   if (/place\s*of\s*birth|birth\s*place|出生地/.test(s)) return 'placeOfBirth';
   if (/date\s*of\s*birth.*dd[-/.]mm[-/.]yyyy|出生日期（年-月-日）/.test(s)) return 'dobDmy';
   if (
@@ -2562,6 +2913,8 @@ export function heuristicFieldMap(rawLabel: string, contextAfter = ''): string {
   if (/drug\s*taking|history\s*of\s*drug|吸毒/.test(s)) return 'drugHistory';
   if (/physical\s*status|health\s*status|健康状况|身体状况/.test(s)) return 'physicalStatus';
   if (/referee|recommender|recommend.*person|推荐人/.test(s)) {
+    if (/nationality|国籍/.test(s)) return 'refereeNationality';
+    if (/电话.*邮箱|邮箱.*电话|tel\s*&?\s*e?-?mail/.test(s)) return 'refereeContactCombined';
     if (/inst|org|unit|school|company|单位|学校|机构/.test(s)) return 'refereeInstitution';
     if (/title|relation|position|职务|关系/.test(s)) return 'refereeTitle';
     if (/phone|tel|mobile|电话/.test(s)) return 'refereePhone';
@@ -2580,11 +2933,13 @@ export function heuristicFieldMap(rawLabel: string, contextAfter = ''): string {
   }
   if (/diploma\s*received|certificate\s*obtained|所获证书|毕业证书/.test(s)) return 'seniorHighDiploma';
   if (/email|e-mail|邮箱|电子邮件/.test(s)) return 'email';
+  if (/^(?:tel|phone|mobile|电话)\s*[:：]?$/i.test(s.trim())) return 'phone';
+  if (/^(?:address|addr|地址|住址)\s*[:：]?$/i.test(s.trim())) return 'address';
+  if (/address|residence|家庭地址|住址|通信地址|联系地址|永久通信地址|邮寄地址/.test(s)) return 'address';
   if (/phone|mobile|tel|电话|手机|联系方式/.test(s)) return 'phone';
   if (/province|state|省/.test(s)) return 'addressProvince';
   if (/zip|postal|邮编/.test(s)) return 'addressZip';
   if (/city|城市/.test(s)) return 'addressCity';
-  if (/address|residence|家庭地址|住址|通信地址|联系地址|永久通信地址|邮寄地址/.test(s)) return 'address';
   if (/applying.*univ|university|school\s*applied|申请院校|申请学院/.test(s)) return 'targetUniversity';
   if (/full\s*name|applicant\s*name|name\s*as\s*in\s*passport|承诺人姓名|姓名|护照用名|^name\b/.test(s)) return 'fullName';
   if (/country|国家/.test(s)) return 'country';
@@ -2835,22 +3190,16 @@ export function applyPermanentOfflineFormRulesToSlots(
     if (/(?:\bsect\b|教派)/i.test(labelText) && !/religion|宗教/i.test(labelText)) {
       return false;
     }
-    // Rule 5: Keep checkboxes untouched UNLESS prompt asks OR checkbox was explicitly yellow-highlighted (Gender/Marital/English)
-    const isHighlightedEditableCb =
-      s.highlightSource === 'word_highlight' &&
-      (s.mappedFieldKey === 'genderCheckText' ||
-        s.mappedFieldKey === 'sponsorGenderCheckText' ||
-        s.mappedFieldKey === 'maritalCheckText' ||
-        s.mappedFieldKey === 'englishCheckText');
+    // Keep Gender / Marital / English Proficiency option-group checkboxes active; drop arbitrary unrequested checkboxes
+    const isManagedOptionCb =
+      s.mappedFieldKey === 'genderCheckText' ||
+      s.mappedFieldKey === 'sponsorGenderCheckText' ||
+      s.mappedFieldKey === 'maritalCheckText' ||
+      s.mappedFieldKey === 'englishCheckText';
     if (
       !allowCheckboxes &&
-      !isHighlightedEditableCb &&
-      s.mappedFieldKey !== 'englishCheckText' &&
-      (s.mappedFieldKey.startsWith('checkbox') ||
-        s.mappedFieldKey === 'genderCheckText' ||
-        s.mappedFieldKey === 'sponsorGenderCheckText' ||
-        s.mappedFieldKey === 'maritalCheckText' ||
-        s.docxReplaceMode === 'checkbox')
+      !isManagedOptionCb &&
+      (s.mappedFieldKey.startsWith('checkbox') || s.docxReplaceMode === 'checkbox')
     ) {
       return false;
     }
@@ -4178,6 +4527,74 @@ export async function resolveOfflineFormValuesForStudent(
   const intakeYear = Number(todayMonth) >= 7 ? Number(todayYear) + 1 : Number(todayYear);
   const studyYears = isPhd ? 4 : isMaster ? 3 : 4;
 
+  const rawPob = (mergedCtx.placeOfBirth || '').trim();
+  const pobParts = rawPob
+    .split(/[,，/]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const resolvedCountry = (
+    mergedCtx.profileExt.country ||
+    mergedCtx.profileExt.addressCountry ||
+    mergedCtx.nationality ||
+    ''
+  ).trim();
+  const birthCity =
+    ov.birthCity?.trim() ||
+    (pobParts.length >= 2 ? pobParts[0] : mergedCtx.profileExt.addressCity || pobParts[0] || '');
+  const birthCountry =
+    ov.birthCountry?.trim() ||
+    (pobParts.length >= 2
+      ? pobParts[pobParts.length - 1]
+      : mergedCtx.profileExt.country || mergedCtx.profileExt.addressCountry || '');
+
+  const work1 = mergedCtx.profileExt.workExperience?.[0];
+  const work2 = mergedCtx.profileExt.workExperience?.[1];
+  const currentInstitution =
+    ov.currentInstitution?.trim() ||
+    senior.universityName?.trim() ||
+    work1?.company?.trim() ||
+    '';
+
+  const findExtraFamilyMember = (rolePattern: RegExp) =>
+    mergedCtx.profileExt.familyMembers.find((m) => rolePattern.test(m.relation || ''));
+  const spouse = findExtraFamilyMember(/spouse|wife|husband|配偶/i);
+  const sister = findExtraFamilyMember(/sister|姐妹|姐姐|妹妹/i);
+  const brother = findExtraFamilyMember(/brother|兄弟|哥哥|弟弟/i);
+
+  const hasFatherRecord = Boolean(father.name?.trim());
+  const fatherPhoneVal = ov.fatherPhone?.trim() || father.phone || (hasFatherRecord ? mergedCtx.phone : '');
+  const fatherEmailVal = ov.fatherEmail?.trim() || father.email || (hasFatherRecord ? mergedCtx.email : '');
+  const fatherContactCombined = [fatherPhoneVal, fatherEmailVal].filter(Boolean).join(' & ');
+
+  const hasMotherRecord = Boolean(mother.name?.trim());
+  const motherPhoneVal = ov.motherPhone?.trim() || mother.phone || (hasMotherRecord ? mergedCtx.phone : '');
+  const motherEmailVal = ov.motherEmail?.trim() || mother.email || (hasMotherRecord ? mergedCtx.email : '');
+  const motherContactCombined = [motherPhoneVal, motherEmailVal].filter(Boolean).join(' & ');
+
+  const refProfile = mergedCtx.profileExt.referee;
+  const runtimeRef = getRuntimeCrmConfig().referee;
+  const refereeNameVal = refProfile?.name || runtimeRef.name || DEFAULT_REFEREE_PROFILE.name;
+  const refereeInstVal =
+    refProfile?.institution || runtimeRef.institution || DEFAULT_REFEREE_PROFILE.institution;
+  const refereeTitleVal =
+    refProfile?.title || runtimeRef.title || DEFAULT_REFEREE_PROFILE.title;
+  const refereePhoneVal =
+    refProfile?.phone || runtimeRef.phone || DEFAULT_REFEREE_PROFILE.phone;
+  const refereeEmailVal =
+    refProfile?.email || runtimeRef.email || DEFAULT_REFEREE_PROFILE.email;
+  const refereeAddressVal =
+    refProfile?.address || runtimeRef.address || DEFAULT_REFEREE_PROFILE.address;
+  const refereeContactCombined = [refereePhoneVal, refereeEmailVal].filter(Boolean).join(' & ');
+  const refereeNationalityVal =
+    ov.refereeNationality?.trim() ||
+    (refProfile as { nationality?: string } | undefined)?.nationality ||
+    (/malisha|\+880/i.test(`${refereeNameVal} ${refereeInstVal} ${refereePhoneVal}`)
+      ? 'BANGLADESHI'
+      : '');
+
+  const buildCombinedMemberContact = (m?: { phone?: string; email?: string }) =>
+    m ? [m.phone || '', m.email || ''].filter(Boolean).join(' & ') : '';
+
   const directMap: Record<string, string> = {
     fullName: mergedCtx.fullName,
     surname: mergedCtx.surname,
@@ -4196,20 +4613,23 @@ export async function resolveOfflineFormValuesForStudent(
     dobDay,
     studentAge: computeAgeFromDob(mergedCtx.dateOfBirth),
     placeOfBirth: mergedCtx.placeOfBirth,
+    birthCity,
+    birthCountry,
     nationality: mergedCtx.nationality,
-    country: mergedCtx.profileExt.country || mergedCtx.nationality,
-    countryTitleCase: toTitleCaseWords(mergedCtx.profileExt.country || mergedCtx.nationality),
+    country: resolvedCountry,
+    countryTitleCase: toTitleCaseWords(resolvedCountry),
     nativeLanguage:
       ov.nativeLanguage?.trim() ||
-      inferNativeLanguage(mergedCtx.profileExt.country || mergedCtx.nationality),
+      inferNativeLanguage(resolvedCountry),
     currentOccupation: mergedCtx.profileExt.currentOccupation || 'STUDENT',
+    currentInstitution,
     drugHistory: mergedCtx.profileExt.drugHistory || 'NO',
     physicalStatus: mergedCtx.profileExt.physicalStatus || 'HEALTHY',
     studentPhoto: 'AUTO_PHOTO',
     address: mergedCtx.address,
     addressCountry: mergedCtx.profileExt.addressCountry || mergedCtx.profileExt.country,
     addressProvince: mergedCtx.profileExt.addressProvince || '',
-    addressCity: mergedCtx.profileExt.addressCity,
+    addressCity: mergedCtx.profileExt.addressCity || birthCity,
     addressZip: mergedCtx.profileExt.addressZip,
     email: mergedCtx.email,
     phone: mergedCtx.phone,
@@ -4240,7 +4660,7 @@ export async function resolveOfflineFormValuesForStudent(
     seniorHighStatus:
       senior.educationStatus && !/^(GRADUATED|COMPLETED)$/i.test(senior.educationStatus.trim())
         ? senior.educationStatus
-        : 'HIGH SCHOOL',
+        : 'SENIOR HIGH',
     seniorHighDiploma: senior.diplomaReceived || 'HIGH SCHOOL DIPLOMA',
     englishCheckText,
     englishScore,
@@ -4248,67 +4668,94 @@ export async function resolveOfflineFormValuesForStudent(
     juniorHighDuration: junior.studyDuration,
     juniorHighMajor: junior.major,
     juniorHighStatus: junior.educationStatus || 'JUNIOR HIGH',
-    refereeName:
-      mergedCtx.profileExt.referee?.name ||
-      getRuntimeCrmConfig().referee.name ||
-      DEFAULT_REFEREE_PROFILE.name,
-    refereeInstitution:
-      mergedCtx.profileExt.referee?.institution ||
-      getRuntimeCrmConfig().referee.institution ||
-      DEFAULT_REFEREE_PROFILE.institution,
-    refereeTitle:
-      mergedCtx.profileExt.referee?.title ||
-      getRuntimeCrmConfig().referee.title ||
-      DEFAULT_REFEREE_PROFILE.title,
-    refereePhone:
-      mergedCtx.profileExt.referee?.phone ||
-      getRuntimeCrmConfig().referee.phone ||
-      DEFAULT_REFEREE_PROFILE.phone,
-    refereeEmail:
-      mergedCtx.profileExt.referee?.email ||
-      getRuntimeCrmConfig().referee.email ||
-      DEFAULT_REFEREE_PROFILE.email,
-    refereeAddress:
-      mergedCtx.profileExt.referee?.address ||
-      getRuntimeCrmConfig().referee.address ||
-      DEFAULT_REFEREE_PROFILE.address,
+    educationAchievement: ov.educationAchievement?.trim() || '',
+    workExp1Duration: work1?.duration?.trim() || '',
+    workExp1Company: work1?.company?.trim() || '',
+    workExp1Work: work1?.workEngaged?.trim() || '',
+    workExp1Position: work1?.position?.trim() || '',
+    workExp1Achievements: work1?.achievements?.trim() || '',
+    workExp2Duration: work2?.duration?.trim() || '',
+    workExp2Company: work2?.company?.trim() || '',
+    workExp2Work: work2?.workEngaged?.trim() || '',
+    workExp2Position: work2?.position?.trim() || '',
+    workExp2Achievements: work2?.achievements?.trim() || '',
+    chineseStudyCity: ov.chineseStudyCity?.trim() || '',
+    chineseStudyCountry: ov.chineseStudyCountry?.trim() || '',
+    chineseStudyDuration: ov.chineseStudyDuration?.trim() || '',
+    refereeName: refereeNameVal,
+    refereeNationality: refereeNationalityVal,
+    refereeInstitution: refereeInstVal,
+    refereeTitle: refereeTitleVal,
+    refereePhone: refereePhoneVal,
+    refereeEmail: refereeEmailVal,
+    refereeContactCombined,
+    refereeAddress: refereeAddressVal,
     financialSupporterName:
       mergedCtx.profileExt.financialSupport?.supporterName || father.name,
     financialSupporterRelation:
       mergedCtx.profileExt.financialSupport?.relation || father.relation || 'FATHER',
     financialSupporterOccupation:
-      mergedCtx.profileExt.financialSupport?.occupation || father.occupation || 'BUSINESSMAN',
+      mergedCtx.profileExt.financialSupport?.occupation ||
+      father.occupation ||
+      (hasFatherRecord ? 'BUSINESSMAN' : ''),
     financialSupporterWorkUnit:
-      mergedCtx.profileExt.financialSupport?.workUnit || father.organization || 'PERSONAL BUSINESS',
+      mergedCtx.profileExt.financialSupport?.workUnit ||
+      father.organization ||
+      (hasFatherRecord ? 'PERSONAL BUSINESS' : ''),
     financialSupporterPhone:
-      mergedCtx.profileExt.financialSupport?.phone || father.phone || mergedCtx.phone,
+      mergedCtx.profileExt.financialSupport?.phone || fatherPhoneVal,
     financialSupporterEmail:
-      mergedCtx.profileExt.financialSupport?.email || father.email || mergedCtx.email,
+      mergedCtx.profileExt.financialSupport?.email || fatherEmailVal,
     financialSupporterAddress:
-      mergedCtx.profileExt.financialSupport?.address || father.address || mergedCtx.address,
+      mergedCtx.profileExt.financialSupport?.address ||
+      father.address ||
+      (hasFatherRecord ? mergedCtx.address : ''),
     sponsorRelation: father.relation || 'FATHER',
     fatherName: father.name,
+    fatherNationality: hasFatherRecord
+      ? ov.fatherNationality?.trim() || mergedCtx.nationality
+      : '',
     fatherAge: ov.fatherAge?.trim() || computeAgeFromDob(father.dateOfBirth),
-    fatherOccupation: father.occupation || 'BUSINESSMAN',
-    fatherOrganization: father.organization || 'PERSONAL BUSINESS',
+    fatherOccupation: father.occupation || (hasFatherRecord ? 'BUSINESSMAN' : ''),
+    fatherOrganization: father.organization || (hasFatherRecord ? 'PERSONAL BUSINESS' : ''),
     fatherDob: father.dateOfBirth,
     fatherDobYear,
     fatherDobMonth,
     fatherDobDay,
     fatherIdOrPassport: father.idOrPassportNumber,
-    fatherPhone: ov.fatherPhone?.trim() || father.phone || mergedCtx.phone,
-    fatherEmail: ov.fatherEmail?.trim() || father.email || mergedCtx.email,
-    fatherAddress: ov.fatherAddress?.trim() || father.address || mergedCtx.address,
+    fatherPhone: fatherPhoneVal,
+    fatherEmail: fatherEmailVal,
+    fatherContactCombined,
+    fatherAddress: ov.fatherAddress?.trim() || father.address || (hasFatherRecord ? mergedCtx.address : ''),
     motherRelation: 'MOTHER',
     motherName: mother.name,
+    motherNationality: hasMotherRecord
+      ? ov.motherNationality?.trim() || mergedCtx.nationality
+      : '',
     motherAge: ov.motherAge?.trim() || computeAgeFromDob(mother.dateOfBirth),
-    motherOccupation: mother.occupation || 'HOUSEWIFE',
-    motherOrganization: mother.organization || 'AT HOME',
+    motherOccupation: mother.occupation || (hasMotherRecord ? 'HOUSEWIFE' : ''),
+    motherOrganization: mother.organization || (hasMotherRecord ? 'AT HOME' : ''),
     motherDob: mother.dateOfBirth,
     motherIdOrPassport: mother.idOrPassportNumber,
-    motherPhone: ov.motherPhone?.trim() || mother.phone || mergedCtx.phone,
-    motherEmail: ov.motherEmail?.trim() || mother.email || mergedCtx.email,
-    motherAddress: ov.motherAddress?.trim() || mother.address || mergedCtx.address,
+    motherPhone: motherPhoneVal,
+    motherEmail: motherEmailVal,
+    motherContactCombined,
+    motherAddress: ov.motherAddress?.trim() || mother.address || (hasMotherRecord ? mergedCtx.address : ''),
+    spouseName: spouse?.name?.trim() || '',
+    spouseAge: spouse?.name ? computeAgeFromDob(spouse.dateOfBirth) : '',
+    spouseOrganization: spouse?.organization?.trim() || '',
+    spouseOccupation: spouse?.occupation?.trim() || '',
+    spouseContactCombined: spouse?.name ? buildCombinedMemberContact(spouse) : '',
+    sisterName: sister?.name?.trim() || '',
+    sisterAge: sister?.name ? computeAgeFromDob(sister.dateOfBirth) : '',
+    sisterOrganization: sister?.organization?.trim() || '',
+    sisterOccupation: sister?.occupation?.trim() || '',
+    sisterContactCombined: sister?.name ? buildCombinedMemberContact(sister) : '',
+    brotherName: brother?.name?.trim() || '',
+    brotherAge: brother?.name ? computeAgeFromDob(brother.dateOfBirth) : '',
+    brotherOrganization: brother?.organization?.trim() || '',
+    brotherOccupation: brother?.occupation?.trim() || '',
+    brotherContactCombined: brother?.name ? buildCombinedMemberContact(brother) : '',
     checkboxMale: genderNorm.startsWith('M') ? 'CHECKED' : '',
     checkboxFemale: genderNorm.startsWith('F') ? 'CHECKED' : '',
     checkboxSponsorMale: sponsorIsFemale ? '' : 'CHECKED',
@@ -4706,7 +5153,9 @@ export function applyFieldOverridesToContext(
           email: pick('motherEmail', baseMother.email || base.email),
           address: pick('motherAddress', baseMother.address || base.address),
         },
+        ...base.profileExt.familyMembers.slice(2),
       ],
+      workExperience: base.profileExt.workExperience,
       referee: {
         name: pick(
           'refereeName',
@@ -4788,21 +5237,29 @@ const DERIVED_TO_CANONICAL_KEY: Record<string, string> = {
   dobMonth: 'dateOfBirth',
   dobDay: 'dateOfBirth',
   studentAge: 'dateOfBirth',
+  birthCity: 'placeOfBirth',
+  birthCountry: 'placeOfBirth',
+  currentInstitution: 'seniorHighSchool',
   passportIssueYear: 'passportIssueDate',
   passportIssueMonth: 'passportIssueDate',
   passportIssueDay: 'passportIssueDate',
   passportExpiryYear: 'passportExpiryDate',
   passportExpiryMonth: 'passportExpiryDate',
   passportExpiryDay: 'passportExpiryDate',
+  fatherNationality: 'nationality',
+  fatherContactCombined: 'fatherPhone',
   fatherDobYear: 'fatherDob',
   fatherDobMonth: 'fatherDob',
   fatherDobDay: 'fatherDob',
   fatherAge: 'fatherDob',
   fatherEmail: 'email',
   fatherAddress: 'address',
+  motherNationality: 'nationality',
+  motherContactCombined: 'motherPhone',
   motherAge: 'motherDob',
   motherEmail: 'email',
   motherAddress: 'address',
+  refereeContactCombined: 'refereePhone',
   genderTitleCase: 'gender',
   countryTitleCase: 'country',
   genderCheckText: 'gender',
@@ -4838,6 +5295,36 @@ const AUTO_SKIP_KEYS = new Set([
   'studyEndMonth',
   'englishCheckText',
   'englishScore',
+  'educationAchievement',
+  'workExp1Duration',
+  'workExp1Company',
+  'workExp1Work',
+  'workExp1Position',
+  'workExp1Achievements',
+  'workExp2Duration',
+  'workExp2Company',
+  'workExp2Work',
+  'workExp2Position',
+  'workExp2Achievements',
+  'chineseStudyCity',
+  'chineseStudyCountry',
+  'chineseStudyDuration',
+  'refereeNationality',
+  'spouseName',
+  'spouseAge',
+  'spouseOrganization',
+  'spouseOccupation',
+  'spouseContactCombined',
+  'sisterName',
+  'sisterAge',
+  'sisterOrganization',
+  'sisterOccupation',
+  'sisterContactCombined',
+  'brotherName',
+  'brotherAge',
+  'brotherOrganization',
+  'brotherOccupation',
+  'brotherContactCombined',
 ]);
 
 export interface BundleFieldDescriptor {
@@ -5168,13 +5655,49 @@ function stripBoldFromRPr(rPrXml: string): string {
 function extractCleanRPrFromXml(xml: string): string {
   const matches = xml.match(/<w:rPr\b[\s\S]*?<\/w:rPr>/g);
   if (!matches || matches.length === 0) return '';
+  let best = '';
+  let bestScore = -999;
+
   for (const rPr of matches) {
+    const isBold =
+      /<w:b(?:\s+w:val=["'](?:true|1)["']|\s*\/>)/i.test(rPr) ||
+      /<w:bCs(?:\s+w:val=["'](?:true|1)["']|\s*\/>)/i.test(rPr);
+    const szM = rPr.match(/<w:sz\b[^>]*w:val=["'](\d+)["']/i);
+    const szVal = szM ? Number(szM[1]) : 21;
+    const asciiM = rPr.match(/w:ascii=["']([^"']+)["']/i);
+    const hAnsiM = rPr.match(/w:hAnsi=["']([^"']+)["']/i);
+    const fontName = (asciiM?.[1] || hAnsiM?.[1] || '').toLowerCase();
+    const isCjkOnlyFont = /^(?:simsun|宋体|simhei|黑体|nsimsun|fangsong|kaiti)$/i.test(fontName);
+    const isLatinBodyFont = /^(?:times new roman|calibri|arial|cambria|georgia|tahoma)$/i.test(
+      fontName
+    );
+
     const cleaned = stripBoldFromRPr(rPr).trim();
-    if (cleaned && cleaned !== '<w:rPr></w:rPr>') {
-      return cleaned;
+    if (!cleaned || cleaned === '<w:rPr></w:rPr>') continue;
+
+    let score = 0;
+    if (!isBold) score += 20;
+    if (szVal >= 18 && szVal <= 22) score += 30;
+    else if (szVal <= 24) score += 10;
+    else if (szVal >= 26) score -= 50; // Reject large heading/title sizes like 14pt (28)
+    if (isLatinBodyFont) score += 25;
+    else if (isCjkOnlyFont) score -= 15;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = cleaned;
     }
   }
-  return '';
+
+  if (!best) return '';
+  // Guardrail: never propagate >=13pt (sz>=26) heading font sizes into blank data cells
+  const bestSzM = best.match(/<w:sz\b[^>]*w:val=["'](\d+)["']/i);
+  if (bestSzM && Number(bestSzM[1]) >= 26) {
+    best = best
+      .replace(/<w:sz\b[^>]*w:val=["']\d+["'][^>]*\/?>/gi, '<w:sz w:val="21"/>')
+      .replace(/<w:szCs\b[^>]*w:val=["']\d+["'][^>]*\/?>/gi, '<w:szCs w:val="21"/>');
+  }
+  return best;
 }
 
 function buildConcatTextFromRuns(maskedXml: string): {
@@ -5316,6 +5839,62 @@ function spliceTextRangeInMaskedDocxXml(
   return out;
 }
 
+function toggleCheckboxSymTagsInXml(
+  xml: string,
+  evaluateOption: (optText: string) => boolean | null
+): { xml: string; toggledCount: number } {
+  const symMatches: Array<{ start: number; end: number; tag: string }> = [];
+  const symRe = /<w:sym\b[^>]*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = symRe.exec(xml)) !== null) {
+    if (isCheckboxSymTag(m[0])) {
+      symMatches.push({ start: m.index, end: m.index + m[0].length, tag: m[0] });
+    }
+  }
+  if (symMatches.length === 0) return { xml, toggledCount: 0 };
+
+  let out = '';
+  let cursor = 0;
+  let toggledCount = 0;
+
+  for (let i = 0; i < symMatches.length; i++) {
+    const cur = symMatches[i];
+    const pClose = xml.indexOf('</w:p>', cur.end);
+    const nextSymStart = i + 1 < symMatches.length ? symMatches[i + 1].start : xml.length;
+    const afterBound = pClose >= 0 ? Math.min(pClose, nextSymStart) : nextSymStart;
+    const afterText = extractTextFromXmlFragment(xml.slice(cur.end, afterBound)).trim();
+
+    let decision = afterText ? evaluateOption(afterText) : null;
+    if (decision === null) {
+      const prevSymEnd = i > 0 ? symMatches[i - 1].end : 0;
+      const pOpen = xml.lastIndexOf('<w:p', cur.start);
+      const beforeBound = Math.max(prevSymEnd, pOpen >= 0 ? pOpen : 0);
+      const beforeText = extractTextFromXmlFragment(xml.slice(beforeBound, cur.start)).trim();
+      if (beforeText) decision = evaluateOption(beforeText);
+    }
+
+    out += xml.slice(cursor, cur.start);
+    if (decision !== null) {
+      const nextChar = getCheckboxSymToggledChar(cur.tag, decision);
+      const updatedTag = /\bw:char=["'][^"']*["']/i.test(cur.tag)
+        ? cur.tag.replace(/(\bw:char=["'])[^"']*(["'])/i, `$1${nextChar}$2`)
+        : cur.tag.replace(/\/?>$/, (endTok) => ` w:char="${nextChar}"${endTok}`);
+      out += updatedTag;
+      toggledCount++;
+    } else {
+      out += cur.tag;
+    }
+    cursor = cur.end;
+  }
+
+  out += xml.slice(cursor);
+  return { xml: out, toggledCount };
+}
+
+function stripAllCheckboxHighlights(xml: string): string {
+  return xml.replace(/<w:rPr\b[\s\S]*?<\/w:rPr>/gi, (rPrXml) => stripRunHighlightMarkers(rPrXml));
+}
+
 function toggleCheckboxesInDocxFragment(
   fragmentXml: string,
   slot: OfflineFormSlot,
@@ -5335,8 +5914,17 @@ function toggleCheckboxesInDocxFragment(
       /\[X\]\s*(?:Male|男)/i.test(trimmedGender) ||
       (!femaleChecked && /^(?:male|m|男)$/i.test(trimmedGender));
 
+    if (maleChecked || femaleChecked) {
+      const symRes = toggleCheckboxSymTagsInXml(updated, (optText) => {
+        if (/女|female/i.test(optText)) return femaleChecked;
+        if (/男|\bmale\b/i.test(optText)) return maleChecked;
+        return null;
+      });
+      updated = symRes.xml;
+    }
+
     const { fullText } = buildConcatTextFromRuns(updated);
-    const maleM = fullText.match(/([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(?:男\s*)?(?:Male|男)/i);
+    const maleM = fullText.match(/([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(?:男(?:\s*\/\s*Male)?|Male)/i);
     if (maleM && maleM.index !== undefined) {
       const sym = maleM[1];
       const repSym = sym.startsWith('[') ? (maleChecked ? '[X]' : '[ ]') : maleChecked ? '☑' : '☐';
@@ -5348,7 +5936,7 @@ function toggleCheckboxesInDocxFragment(
       );
     }
     const afterMale = buildConcatTextFromRuns(updated).fullText;
-    const femaleM = afterMale.match(/([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(?:女\s*)?(?:Female|女)/i);
+    const femaleM = afterMale.match(/([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(?:女(?:\s*\/\s*Female)?|Female)/i);
     if (femaleM && femaleM.index !== undefined) {
       const sym = femaleM[1];
       const repSym = sym.startsWith('[')
@@ -5364,7 +5952,7 @@ function toggleCheckboxesInDocxFragment(
         femaleM.index + sym.length,
         repSym
       );
-    } else if (femaleChecked) {
+    } else if (femaleChecked && !/<w:sym\b/i.test(updated)) {
       const bareFemale = afterMale.match(/(?:Female|女)/i);
       if (bareFemale && bareFemale.index !== undefined) {
         updated = spliceTextRangeInMaskedDocxXml(
@@ -5375,7 +5963,7 @@ function toggleCheckboxesInDocxFragment(
         );
       }
     }
-    updated = updated.replace(/<w:r\b[\s\S]*?<\/w:r>/g, (rXml) => stripRunHighlightMarkers(rXml));
+    updated = stripAllCheckboxHighlights(updated);
     return restoreMasks(updated);
   }
 
@@ -5383,11 +5971,20 @@ function toggleCheckboxesInDocxFragment(
     const trimmed = (newValue || '').trim();
     const marriedChecked =
       /\[X\]\s*(?:Married|已婚)/i.test(trimmed) ||
-      (/^(?:married|已婚)$/i.test(trimmed) && !/\[X\]\s*Single/i.test(trimmed));
+      (/^(?:married|已婚)$/i.test(trimmed) && !/\[X\]\s*(?:Single|单身|未婚)/i.test(trimmed));
     const singleChecked = !marriedChecked;
 
+    const symRes = toggleCheckboxSymTagsInXml(updated, (optText) => {
+      if (/已婚|married/i.test(optText)) return marriedChecked;
+      if (/单身|未婚|single/i.test(optText)) return singleChecked;
+      return null;
+    });
+    updated = symRes.xml;
+
     const { fullText } = buildConcatTextFromRuns(updated);
-    const singleM = fullText.match(/([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(?:Single|未婚)/i);
+    const singleM = fullText.match(
+      /([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(?:(?:单身|未婚)(?:\s*\/\s*Single)?|Single)/i
+    );
     if (singleM && singleM.index !== undefined) {
       const sym = singleM[1];
       const repSym = sym.startsWith('[') ? (singleChecked ? '[X]' : '[ ]') : singleChecked ? '☑' : '☐';
@@ -5399,7 +5996,9 @@ function toggleCheckboxesInDocxFragment(
       );
     }
     const afterSingle = buildConcatTextFromRuns(updated).fullText;
-    const marriedM = afterSingle.match(/([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(?:Married|已婚)/i);
+    const marriedM = afterSingle.match(
+      /([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(?:已婚(?:\s*\/\s*Married)?|Married)/i
+    );
     if (marriedM && marriedM.index !== undefined) {
       const sym = marriedM[1];
       const repSym = sym.startsWith('[') ? (marriedChecked ? '[X]' : '[ ]') : marriedChecked ? '☑' : '☐';
@@ -5410,18 +6009,30 @@ function toggleCheckboxesInDocxFragment(
         repSym
       );
     }
-    updated = updated.replace(/<w:r\b[\s\S]*?<\/w:r>/g, (rXml) => stripRunHighlightMarkers(rXml));
+    updated = stripAllCheckboxHighlights(updated);
     return restoreMasks(updated);
   }
 
   if (slot.mappedFieldKey === 'englishCheckText') {
     const val = (newValue || '').trim();
-    if (!val) return fragmentXml;
+    if (!val) {
+      updated = stripAllCheckboxHighlights(updated);
+      return restoreMasks(updated);
+    }
     const isToefl = /^TOEFL$/i.test(val);
     const isIelts = /^IELTS$/i.test(val);
     const isNone = /^NONE$/i.test(val);
     const otherM = val.match(/^OTHER:(.*)$/i);
     const otherLabel = (otherM?.[1] || '').trim();
+
+    const symRes = toggleCheckboxSymTagsInXml(updated, (optText) => {
+      if (/\bTOEFL\b/i.test(optText)) return isToefl;
+      if (/\bIELTS\b/i.test(optText)) return isIelts;
+      if (/other/i.test(optText)) return Boolean(otherM);
+      if (/none|无/i.test(optText)) return isNone;
+      return null;
+    });
+    updated = symRes.xml;
 
     const applyOpt = (re: RegExp, isChecked: boolean, suffixOverride?: string) => {
       const curText = buildConcatTextFromRuns(updated).fullText;
@@ -5449,11 +6060,40 @@ function toggleCheckboxesInDocxFragment(
     applyOpt(/([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(IELTS)/i, isIelts);
     applyOpt(/([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(Other)/i, Boolean(otherM), otherLabel);
     applyOpt(/([☐□☑☒✔✓■]|\[\s*[xX✓✔ ]?\s*\])\s*(None|无)/i, isNone);
-    updated = updated.replace(/<w:r\b[\s\S]*?<\/w:r>/g, (rXml) => stripRunHighlightMarkers(rXml));
+    updated = stripAllCheckboxHighlights(updated);
     return restoreMasks(updated);
   }
 
   const shouldCheck = /^(checked|yes|true|1|✓|✔|☑|x)$/i.test((newValue || '').trim());
+
+  // 0. Toggle <w:sym> Wingdings/Wingdings 2 checkbox symbols if present
+  {
+    const key = slot.mappedFieldKey;
+    const optionPattern =
+      key === 'checkboxMale' || key === 'checkboxSponsorMale'
+        ? /(?:male|\b男\b|男male)/i
+        : key === 'checkboxFemale' || key === 'checkboxSponsorFemale'
+        ? /(?:female|\b女\b|女female)/i
+        : key === 'checkboxSingle'
+        ? /(?:single|单身|未婚)/i
+        : key === 'checkboxMarried'
+        ? /(?:married|已婚)/i
+        : key === 'checkboxBachelor'
+        ? /(?:bachelor|undergraduate|本科)/i
+        : key === 'checkboxMaster'
+        ? /(?:master|硕士)/i
+        : key === 'checkboxPhd'
+        ? /(?:phd|doctor|博士)/i
+        : null;
+    const symRes = toggleCheckboxSymTagsInXml(updated, (optText) => {
+      if (!optionPattern) return shouldCheck;
+      return optionPattern.test(optText) ? shouldCheck : null;
+    });
+    if (symRes.toggledCount > 0) {
+      updated = stripAllCheckboxHighlights(symRes.xml);
+      return restoreMasks(updated);
+    }
+  }
 
   // 1. Toggle Word XML <w14:checkbox> / <w:checkBox> content controls if present
   if (/<w14:checkbox\b|<w:checkBox\b/i.test(updated)) {
@@ -5488,7 +6128,7 @@ function toggleCheckboxesInDocxFragment(
         : key === 'checkboxFemale' || key === 'checkboxSponsorFemale'
         ? /(?:female|\b女\b)/i
         : key === 'checkboxSingle'
-        ? /(?:single|未婚)/i
+        ? /(?:single|单身|未婚)/i
         : key === 'checkboxMarried'
         ? /(?:married|已婚)/i
         : key === 'checkboxBachelor'
@@ -5526,6 +6166,7 @@ function toggleCheckboxesInDocxFragment(
     );
   }
 
+  updated = stripAllCheckboxHighlights(updated);
   return restoreMasks(updated);
 }
 
@@ -5721,16 +6362,41 @@ function replaceTextInsideDocxFragment(
     return toggleCheckboxesInDocxFragment(fragmentXml, slot, newValue);
   }
 
+  const isOptionalClearableSample =
+    !newValue?.trim() &&
+    Boolean(
+      slot &&
+        (slot.highlightSource === 'word_highlight' ||
+          slot.mappedFieldKey.startsWith('workExp') ||
+          /^(?:spouse|sister|brother)/.test(slot.mappedFieldKey) ||
+          (slot.docxTargetText &&
+            !slot.docxTargetText.startsWith('__') &&
+            !/^[_\s\u00A0]+$/.test(slot.docxTargetText)))
+    );
+
   const isClear =
-    slot?.mappedFieldKey === 'clearMask' || slot?.docxReplaceMode === 'clear';
+    slot?.mappedFieldKey === 'clearMask' ||
+    slot?.docxReplaceMode === 'clear' ||
+    isOptionalClearableSample;
 
   if (!isClear && (!newValue || newValue.trim() === '')) {
     return fragmentXml;
   }
 
-  const outText = isClear ? '' : newValue;
+  const isChineseInlineBlank = Boolean(slot?.mappedFieldKey.startsWith('chineseStudy'));
+  const outText = isClear
+    ? isChineseInlineBlank
+      ? '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0'
+      : ''
+    : newValue;
   const safeVal = encodeXmlEntities(outText);
   const { maskedXml, placeholders } = maskXmlSubtrees(fragmentXml, ['w:tbl', 'w:txbxContent']);
+  const stripWsRunHighlights = (xml: string): string =>
+    xml.replace(/<w:r\b[\s\S]*?<\/w:r>/g, (rXml) =>
+      hasWordHighlightMarker(rXml) && extractTextFromXmlFragment(rXml).trim() === ''
+        ? stripRunHighlightMarkers(rXml)
+        : rXml
+    );
   const restoreMasks = (xml: string): string => unmaskXmlSubtrees(xml, placeholders);
 
   // 0A. Split-date token (__BEFORE_UNIT__:<unit>#<occ>) -> replace only the blank/sample immediately before the nth valid date unit!
@@ -5812,20 +6478,24 @@ function replaceTextInsideDocxFragment(
         );
         const shift = underlinedGapSegs[0].textStart - spliceFrom;
         return restoreMasks(
-          replaceCharRangeWithStyledRunInMaskedXml(
-            trimmedXml,
-            spliceFrom,
-            spliceTo - shift,
-            paddedVal,
-            { underline: hadUnderline }
+          stripWsRunHighlights(
+            replaceCharRangeWithStyledRunInMaskedXml(
+              trimmedXml,
+              spliceFrom,
+              spliceTo - shift,
+              paddedVal,
+              { underline: hadUnderline }
+            )
           )
         );
       }
 
       return restoreMasks(
-        replaceCharRangeWithStyledRunInMaskedXml(maskedXml, spliceFrom, spliceTo, paddedVal, {
-          underline: hadUnderline,
-        })
+        stripWsRunHighlights(
+          replaceCharRangeWithStyledRunInMaskedXml(maskedXml, spliceFrom, spliceTo, paddedVal, {
+            underline: hadUnderline,
+          })
+        )
       );
     }
   }
@@ -6001,9 +6671,11 @@ function replaceTextInsideDocxFragment(
             ? centerPadForBlank(outText, Math.min(eEnd - eStart, 16))
             : outText;
         return restoreMasks(
-          replaceCharRangeWithStyledRunInMaskedXml(maskedXml, eStart, eEnd, formatted, {
-            underline: !isClear && hadUnderscores,
-          })
+          stripWsRunHighlights(
+            replaceCharRangeWithStyledRunInMaskedXml(maskedXml, eStart, eEnd, formatted, {
+              underline: !isClear && hadUnderscores,
+            })
+          )
         );
       }
     }
@@ -6144,9 +6816,11 @@ function replaceTextInsideDocxFragment(
           ? centerPadForBlank(outText, Math.min(expEnd - expStart, 16))
           : outText;
         return restoreMasks(
-          replaceCharRangeWithStyledRunInMaskedXml(maskedXml, expStart, expEnd, formatted, {
-            underline: !isClear && hadUnderscores,
-          })
+          stripWsRunHighlights(
+            replaceCharRangeWithStyledRunInMaskedXml(maskedXml, expStart, expEnd, formatted, {
+              underline: !isClear && hadUnderscores,
+            })
+          )
         );
       }
     }
@@ -6232,7 +6906,7 @@ function replaceTextInsideDocxFragment(
       let updatedPXml: string;
       if (/<w:t\b[^>]*>[\s\S]*?<\/w:t>/.test(pXml)) {
         let replacedFirstT = false;
-        updatedPXml = pXml.replace(/<w:t\b[^>]*>[\s\S]*?<\/w:t>/g, () => {
+        updatedPXml = stripRunHighlightMarkers(pXml).replace(/<w:t\b[^>]*>[\s\S]*?<\/w:t>/g, () => {
           if (!replacedFirstT) {
             replacedFirstT = true;
             return isClear ? '<w:t></w:t>' : `<w:t xml:space="preserve">${safeVal}</w:t>`;
@@ -6254,12 +6928,18 @@ function replaceTextInsideDocxFragment(
         } else {
           const pPrMatch = pXml.match(/<w:pPr\b[\s\S]*?<\/w:pPr>/);
           const rPrInPPrMatch = pPrMatch ? pPrMatch[0].match(/<w:rPr\b[\s\S]*?<\/w:rPr>/) : null;
-          const rPr = rPrInPPrMatch ? stripRunHighlightMarkers(rPrInPPrMatch[0]) : fallbackRPr;
+          const candidatePPrRPr = rPrInPPrMatch ? stripBoldFromRPr(rPrInPPrMatch[0]).trim() : '';
+          const pPrSzM = candidatePPrRPr.match(/<w:sz\b[^>]*w:val=["'](\d+)["']/i);
+          const pPrOversized = Boolean(pPrSzM && Number(pPrSzM[1]) >= 26);
+          const rPr =
+            candidatePPrRPr && !pPrOversized
+              ? candidatePPrRPr
+              : fallbackRPr || candidatePPrRPr;
           const newRun = `<w:r>${rPr}<w:t xml:space="preserve">${safeVal}</w:t></w:r>`;
           updatedPXml = `${pXml.slice(0, pCloseIdx)}${newRun}${pXml.slice(pCloseIdx)}`;
         }
       } else {
-        updatedPXml = pXml;
+        updatedPXml = stripRunHighlightMarkers(pXml);
       }
 
       let tailReplaced = '';
@@ -6269,7 +6949,10 @@ function replaceTextInsideDocxFragment(
           tailReplaced += maskedXml.slice(tailCursor, pNodes[k].start);
           const pkTxt = extractTextFromXmlFragment(pNodes[k].xml);
           if (pkTxt && !/[:：]\s*$/.test(pkTxt)) {
-            tailReplaced += pNodes[k].xml.replace(/<w:t\b[^>]*>[\s\S]*?<\/w:t>/g, '<w:t></w:t>');
+            tailReplaced += stripRunHighlightMarkers(pNodes[k].xml).replace(
+              /<w:t\b[^>]*>[\s\S]*?<\/w:t>/g,
+              '<w:t></w:t>'
+            );
           } else {
             tailReplaced += pNodes[k].xml;
           }
@@ -6321,12 +7004,20 @@ function replaceHighlightIndexInDocxFragment(
   // Apply replacements from RIGHT TO LEFT (highest group index first) so earlier char offsets remain exact
   for (let gIdx = groups.length - 1; gIdx >= 0; gIdx--) {
     const targetVal = replacementsByHlIdx.get(gIdx);
-    if (targetVal === undefined || targetVal.trim() === '') continue;
+    if (targetVal === undefined) continue;
 
     const { fullText, segments, runs } = buildConcatTextFromRuns(working);
     const groupRunSet = new Set(groups[gIdx]);
     const groupSegs = segments.filter((sg) => groupRunSet.has(sg.runIdx));
-    if (groupSegs.length === 0) continue;
+    if (groupSegs.length === 0) {
+      // Pure whitespace / empty highlighted run (e.g., stray yellow space before a date): strip yellow marker cleanly
+      working = working.replace(/<w:r\b[\s\S]*?<\/w:r>/g, (rXml) =>
+        hasWordHighlightMarker(rXml) && extractTextFromXmlFragment(rXml).trim() === ''
+          ? stripRunHighlightMarkers(rXml)
+          : rXml
+      );
+      continue;
+    }
 
     const rawStart = groupSegs[0].textStart;
     const rawEnd = groupSegs[groupSegs.length - 1].textEnd;
@@ -6341,18 +7032,33 @@ function replaceHighlightIndexInDocxFragment(
       /_/.test(fullText.slice(rawStart, rawEnd)) ||
       groups[gIdx].some((ri) => hasRunUnderline(runs[ri]?.xml || ''));
 
+    const cleanVal = targetVal.trim();
+    if (!cleanVal) {
+      working = replaceCharRangeWithStyledRunInMaskedXml(working, expStart, expEnd, '', {
+        underline: hadUnderscores,
+      });
+      continue;
+    }
+
     const rawSlice = fullText.slice(rawStart, rawEnd);
     const leadingWs = !hadUnderscores ? rawSlice.match(/^[ \u00A0]+/)?.[0]?.slice(0, 1) || '' : '';
     const trailingWs = !hadUnderscores ? rawSlice.match(/[ \u00A0]+$/)?.[0]?.slice(0, 1) || '' : '';
 
     const formatted = hadUnderscores
-      ? centerPadForBlank(targetVal, Math.min(expEnd - expStart, 16))
-      : `${leadingWs}${targetVal}${trailingWs}`;
+      ? centerPadForBlank(cleanVal, Math.min(expEnd - expStart, 16))
+      : `${leadingWs}${cleanVal}${trailingWs}`;
 
     working = replaceCharRangeWithStyledRunInMaskedXml(working, expStart, expEnd, formatted, {
       underline: hadUnderscores,
     });
   }
+
+  // Strip any leftover empty/whitespace highlight runs in the modified fragment (e.g. stray yellow block before 2030 年/Y)
+  working = working.replace(/<w:r\b[\s\S]*?<\/w:r>/g, (rXml) =>
+    hasWordHighlightMarker(rXml) && extractTextFromXmlFragment(rXml).trim() === ''
+      ? stripRunHighlightMarkers(rXml)
+      : rXml
+  );
 
   return unmaskXmlSubtrees(working, placeholders);
 }
@@ -6392,10 +7098,22 @@ export async function renderFilledOfflineFormBuffer(params: {
       const isCheckbox =
         s.mappedFieldKey.startsWith('checkbox') ||
         s.mappedFieldKey === 'genderCheckText' ||
+        s.mappedFieldKey === 'sponsorGenderCheckText' ||
+        s.mappedFieldKey === 'maritalCheckText' ||
+        s.mappedFieldKey === 'englishCheckText' ||
         s.docxReplaceMode === 'checkbox';
       const isClear = s.mappedFieldKey === 'clearMask' || s.docxReplaceMode === 'clear';
+      const hasSampleOrHighlightToClear =
+        s.highlightSource === 'word_highlight' ||
+        s.mappedFieldKey.startsWith('workExp') ||
+        /^(?:spouse|sister|brother)/.test(s.mappedFieldKey) ||
+        (Boolean(s.docxTargetText) &&
+          !s.docxTargetText!.startsWith('__') &&
+          !/^[_\s\u00A0]+$/.test(s.docxTargetText!));
       if (!isCheckbox && !isClear && (rawVal === undefined || rawVal.trim() === '')) {
-        continue;
+        if (!hasSampleOrHighlightToClear || rawVal === undefined) {
+          continue;
+        }
       }
       const val = rawVal ?? '';
       const hlMatch = s.docxLocator.match(/^(.*):hl:(\d+)$/);
@@ -6737,6 +7455,9 @@ export async function renderFilledOfflineFormBuffer(params: {
               slot.docxReplaceMode !== 'checkbox' &&
               !slot.mappedFieldKey.startsWith('checkbox') &&
               slot.mappedFieldKey !== 'genderCheckText' &&
+              slot.mappedFieldKey !== 'sponsorGenderCheckText' &&
+              slot.mappedFieldKey !== 'maritalCheckText' &&
+              slot.mappedFieldKey !== 'englishCheckText' &&
               !slot.docxTargetText?.startsWith('__BEFORE_UNIT__:') &&
               !slot.docxTargetText?.startsWith('__UNDERLINE_BLANK__') &&
               !slot.docxTargetText?.startsWith('__UNDERSCORE_BLANK__') &&
@@ -6889,7 +7610,17 @@ export async function renderFilledOfflineFormBuffer(params: {
           if (item.tag === 'w:tr') {
             const rIdx = rowCounter.r++;
             const trGt = findOpenTagEnd(item.xml, 0);
-            const rowFallbackRPr = extractCleanRPrFromXml(item.xml) || tblFallbackRPr;
+            const rowRPrCandidate = extractCleanRPrFromXml(item.xml);
+            const rowHasLatinBody = /(?:times new roman|calibri|arial|cambria|georgia|tahoma)/i.test(
+              rowRPrCandidate
+            );
+            const tblHasLatinBody = /(?:times new roman|calibri|arial|cambria|georgia|tahoma)/i.test(
+              tblFallbackRPr
+            );
+            const rowFallbackRPr =
+              rowRPrCandidate && (rowHasLatinBody || !tblHasLatinBody)
+                ? rowRPrCandidate
+                : tblFallbackRPr || rowRPrCandidate;
             out += transformCellsInXml(
               item.xml,
               trGt >= 0 ? trGt + 1 : 0,

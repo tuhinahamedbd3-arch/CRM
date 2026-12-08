@@ -1,4 +1,6 @@
 import type {
+  ChineseStudyCertificateRecord,
+  ChineseVisaRecord,
   ComplianceAlertStatus,
   ComplianceDocKind,
   CscaScoreReportRecord,
@@ -361,3 +363,139 @@ export function normalizeCscaScoreReportRecord(
     sourceFileName: cleanStr(sourceObj.sourceFileName) || fileName || '',
   };
 }
+
+export function normalizeChineseStudyCertificateRecord(
+  raw: Record<string, unknown> | null | undefined,
+  fileName?: string
+): ChineseStudyCertificateRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+
+  const sourceObj =
+    raw.chineseStudyCertificate && typeof raw.chineseStudyCertificate === 'object'
+      ? (raw.chineseStudyCertificate as Record<string, unknown>)
+      : raw;
+
+  const cleanStr = (v: unknown): string =>
+    typeof v === 'number' && Number.isFinite(v)
+      ? String(v)
+      : typeof v === 'string'
+      ? v.trim()
+      : '';
+
+  const universityName = cleanStr(
+    sourceObj.universityName ?? sourceObj.schoolName ?? sourceObj.institutionName
+  ).toUpperCase();
+  const major = cleanStr(sourceObj.major ?? sourceObj.subjectMajor ?? sourceObj.program).toUpperCase();
+  const enrollmentDate = cleanStr(sourceObj.enrollmentDate ?? sourceObj.startDate);
+  const expectedGraduationDate = cleanStr(
+    sourceObj.expectedGraduationDate ?? sourceObj.graduationDate ?? sourceObj.endDate
+  );
+  const rawDuration = cleanStr(sourceObj.studyDuration ?? sourceObj.duration).toUpperCase();
+  const studyDuration =
+    rawDuration ||
+    (enrollmentDate && expectedGraduationDate
+      ? `${enrollmentDate} TO ${expectedGraduationDate}`
+      : enrollmentDate || expectedGraduationDate || '');
+  const degreeLevel = cleanStr(sourceObj.degreeLevel ?? sourceObj.educationLevel).toUpperCase();
+  const studentId = cleanStr(sourceObj.studentId).toUpperCase();
+  const certificateNumber = cleanStr(sourceObj.certificateNumber).toUpperCase();
+  const issueDate = cleanStr(sourceObj.issueDate) || cleanStr(raw.issueDate);
+  const notes = cleanStr(sourceObj.notes);
+
+  const hasMeaningfulData = Boolean(
+    universityName ||
+      major ||
+      studyDuration ||
+      degreeLevel ||
+      enrollmentDate ||
+      expectedGraduationDate ||
+      studentId ||
+      certificateNumber ||
+      issueDate ||
+      notes
+  );
+
+  if (!hasMeaningfulData && sourceObj.detected !== true) {
+    return null;
+  }
+
+  return {
+    detected: true,
+    universityName,
+    major,
+    studyDuration,
+    degreeLevel,
+    enrollmentDate,
+    expectedGraduationDate,
+    studentId,
+    certificateNumber,
+    issueDate,
+    notes,
+    sourceFileName: cleanStr(sourceObj.sourceFileName) || fileName || '',
+  };
+}
+
+export function normalizeChineseVisaRecord(
+  raw: Record<string, unknown> | null | undefined,
+  fileName?: string
+): ChineseVisaRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+
+  const sourceObj =
+    raw.chineseVisa && typeof raw.chineseVisa === 'object'
+      ? (raw.chineseVisa as Record<string, unknown>)
+      : raw;
+
+  const cleanStr = (v: unknown): string =>
+    typeof v === 'number' && Number.isFinite(v)
+      ? String(v)
+      : typeof v === 'string'
+      ? v.trim()
+      : '';
+
+  const visaType = cleanStr(sourceObj.visaType ?? sourceObj.category).toUpperCase();
+  const visaNumber = cleanStr(sourceObj.visaNumber ?? sourceObj.permitNumber).toUpperCase();
+  const issueDate = cleanStr(sourceObj.issueDate) || cleanStr(raw.issueDate);
+  const expiryDate =
+    cleanStr(sourceObj.expiryDate ?? sourceObj.validUntil) || cleanStr(raw.expiryDate);
+  const entries = cleanStr(sourceObj.entries).toUpperCase();
+  const durationOfStay = cleanStr(sourceObj.durationOfStay).toUpperCase();
+  const issuingAuthority = cleanStr(sourceObj.issuingAuthority).toUpperCase();
+  const issuingPlace = cleanStr(sourceObj.issuingPlace).toUpperCase();
+  const passportNumber = (
+    cleanStr(sourceObj.passportNumber) || cleanStr(raw.passportNumber)
+  ).toUpperCase();
+  const notes = cleanStr(sourceObj.notes);
+
+  const hasMeaningfulData = Boolean(
+    visaType ||
+      visaNumber ||
+      issueDate ||
+      expiryDate ||
+      entries ||
+      durationOfStay ||
+      issuingAuthority ||
+      issuingPlace ||
+      notes
+  );
+
+  if (!hasMeaningfulData && sourceObj.detected !== true) {
+    return null;
+  }
+
+  return {
+    detected: true,
+    visaType,
+    visaNumber,
+    issueDate,
+    expiryDate,
+    entries,
+    durationOfStay,
+    issuingAuthority,
+    issuingPlace,
+    passportNumber,
+    notes,
+    sourceFileName: cleanStr(sourceObj.sourceFileName) || fileName || '',
+  };
+}
+

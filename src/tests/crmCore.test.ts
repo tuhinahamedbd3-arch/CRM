@@ -58,6 +58,8 @@ import {
   classifyDocumentFromFilename,
   extractEmailFromTextFilename,
   formatScanCopyText,
+  isChineseStudyCertificateFilename,
+  isChineseVisaFilename,
   isCscaScoreFilename,
   isEnglishProficiencyFilename,
   isMedicalFilename,
@@ -68,6 +70,8 @@ import {
 } from '../utils/docClassifier.ts';
 import {
   evaluateDocumentValidity,
+  normalizeChineseStudyCertificateRecord,
+  normalizeChineseVisaRecord,
   normalizeCscaScoreReportRecord,
   normalizeEnglishProficiencyRecord,
 } from '../utils/docValidity.ts';
@@ -332,7 +336,7 @@ describe('Field Resolution Engine (Primary + Concurrent Gap-Filling + Conflict +
     expect(zipStr).toContain('content.js');
     expect(zipStr).toContain('popup.html');
     expect(zipStr).toContain('popup.js');
-    expect(zipStr).toContain('1.3.0');
+    expect(zipStr).toContain('1.4.0');
     expect(zipStr).toContain('"scripting"');
     expect(zipStr).toContain('Scan Now');
     expect(zipStr).toContain('Save &amp; Send');
@@ -3239,6 +3243,161 @@ describe('Medical / Non-Criminal Validity Alerts (<3 Months) & English Proficien
     expect(result.cscaScoreReport?.subjects).toHaveLength(2);
     expect(result.cscaScoreReport?.subjects[1].score).toBe('85/100');
     expect(result.portfolioProfile.cscaScoreReport?.verificationCode).toBe('954852');
+  });
+
+  it('detects Chinese Study Certificate & Visa, marks Student in China YES, and preserves previous education', async () => {
+    expect(classifyDocumentFromFilename('Study Certificate.pdf')).toBe('Other');
+    expect(classifyDocumentFromFilename('在读证明.jpg')).toBe('Other');
+    expect(classifyDocumentFromFilename('China X1 Visa.jpg')).toBe('Other');
+    expect(isChineseStudyCertificateFilename('Study Certificate.pdf')).toBe(true);
+    expect(isChineseVisaFilename('China X1 Visa.jpg')).toBe(true);
+    expect(isStudentPhotoFilename('Study Certificate.jpg')).toBe(false);
+    expect(isStudentPhotoFilename('China Visa.jpg')).toBe(false);
+
+    const normStudy = normalizeChineseStudyCertificateRecord(
+      {
+        docCategory: 'chinese_study_certificate',
+        chineseStudyCertificate: {
+          detected: true,
+          universityName: 'Beihang University',
+          major: 'Computer Science and Technology',
+          enrollmentDate: '2024-09-01',
+          expectedGraduationDate: '2028-06-30',
+          degreeLevel: 'Bachelor',
+          studentId: 'BH2024001',
+        },
+      },
+      'Study Certificate.pdf'
+    );
+    expect(normStudy?.universityName).toBe('BEIHANG UNIVERSITY');
+    expect(normStudy?.major).toBe('COMPUTER SCIENCE AND TECHNOLOGY');
+    expect(normStudy?.studyDuration).toBe('2024-09-01 TO 2028-06-30');
+
+    const normVisa = normalizeChineseVisaRecord(
+      {
+        docCategory: 'chinese_visa',
+        chineseVisa: {
+          detected: true,
+          visaType: 'X1',
+          visaNumber: 'ZN998877',
+          issueDate: '2024-08-10',
+          expiryDate: '2025-08-09',
+          entries: '01',
+          issuingPlace: 'Dhaka',
+          passportNumber: 'A12345678',
+        },
+      },
+      'China X1 Visa.jpg'
+    );
+    expect(normVisa?.visaType).toBe('X1');
+    expect(normVisa?.visaNumber).toBe('ZN998877');
+    expect(normVisa?.expiryDate).toBe('2025-08-09');
+
+    const mockExtractor: IMultimodalExtractor = {
+      async classifyDocument(doc: DocumentInputPayload): Promise<DocumentType> {
+        return classifyDocumentFromFilename(doc.fileName) || 'Other';
+      },
+      async extractPrimaryDocument(
+        doc: DocumentInputPayload,
+        resolvedType: DocumentType
+      ): Promise<Record<string, unknown>> {
+        if (resolvedType === 'Passport') {
+          return {
+            passportNumber: 'A12345678',
+            surname: 'RAHMAN',
+            givenName: 'TARIQ',
+            nationality: 'BANGLADESHI',
+            country: 'BANGLADESH',
+            placeOfBirth: 'DHAKA',
+            dateOfBirth: '2004-03-15',
+            passportIssueDate: '2022-05-01',
+            passportExpiryDate: '2032-04-30',
+          };
+        }
+        if (resolvedType === 'Transcript') {
+          return {
+            institutionName: 'DHAKA COLLEGE',
+            subjectMajor: 'SCIENCE',
+            educationLevel: 'senior_high',
+            graduationOrEndDate: '2023-07-15',
+          };
+        }
+        if (doc.fileName === 'scan_unknown_1.pdf') {
+          return {
+            docCategory: 'chinese_study_certificate',
+            chineseStudyCertificate: {
+              detected: true,
+              universityName: 'ZHEJIANG UNIVERSITY',
+              major: 'CHINESE LANGUAGE',
+              studyDuration: '2024-09-01 TO 2025-07-01',
+              degreeLevel: 'NON-DEGREE',
+              issueDate: '2024-10-12',
+            },
+          };
+        }
+        if (doc.fileName === 'scan_unknown_2.jpg') {
+          return {
+            docCategory: 'chinese_visa',
+            chineseVisa: {
+              detected: true,
+              visaType: 'X1',
+              visaNumber: 'CV123456',
+              issueDate: '2024-08-15',
+              expiryDate: '2025-08-14',
+              entries: '01',
+              issuingPlace: 'DHAKA',
+              passportNumber: 'A12345678',
+            },
+          };
+        }
+        return {};
+      },
+      async extractGapFields(): Promise<GapFinding[]> {
+        return [];
+      },
+    };
+
+    const docs: DocumentInputPayload[] = [
+      {
+        tempId: 'p1',
+        fileName: '1.Passport.jpg',
+        mimeType: 'image/jpeg',
+        buffer: Buffer.from('x'),
+        requestedType: 'Auto-detect',
+      },
+      {
+        tempId: 't1',
+        fileName: '2.HSC Transcript.pdf',
+        mimeType: 'application/pdf',
+        buffer: Buffer.from('x'),
+        requestedType: 'Auto-detect',
+      },
+      {
+        tempId: 'c1',
+        fileName: 'scan_unknown_1.pdf',
+        mimeType: 'application/pdf',
+        buffer: Buffer.from('x'),
+        requestedType: 'Auto-detect',
+      },
+      {
+        tempId: 'v1',
+        fileName: 'scan_unknown_2.jpg',
+        mimeType: 'image/jpeg',
+        buffer: Buffer.from('x'),
+        requestedType: 'Auto-detect',
+      },
+    ];
+
+    const result = await runFieldResolutionEngine(docs, mockExtractor);
+    expect(result.fields.institutionName.value).toBe('DHAKA COLLEGE');
+    expect(result.studentInChina).toBe('yes');
+    expect(result.portfolioProfile.studentInChina).toBe('yes');
+    expect(result.chineseStudyCertificate?.universityName).toBe('ZHEJIANG UNIVERSITY');
+    expect(result.chineseStudyCertificate?.major).toBe('CHINESE LANGUAGE');
+    expect(result.chineseStudyCertificate?.studyDuration).toBe('2024-09-01 TO 2025-07-01');
+    expect(result.chineseVisa?.visaType).toBe('X1');
+    expect(result.chineseVisa?.visaNumber).toBe('CV123456');
+    expect(result.chineseVisa?.expiryDate).toBe('2025-08-14');
   });
 });
 

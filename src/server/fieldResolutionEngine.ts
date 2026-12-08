@@ -1,5 +1,7 @@
 import {
   DEFAULT_REFEREE_PROFILE,
+  type ChineseStudyCertificateRecord,
+  type ChineseVisaRecord,
   type ComplianceDocKind,
   type CscaScoreReportRecord,
   type DocumentType,
@@ -12,9 +14,12 @@ import {
   type PortfolioExtendedProfile,
   type ResolvedField,
   type ResolvedFieldsMap,
+  type StudentInChinaStatus,
 } from '../types/crm.ts';
 import {
   extractEmailFromTextFilename,
+  isChineseStudyCertificateFilename,
+  isChineseVisaFilename,
   isCscaScoreFilename,
   isEnglishProficiencyFilename,
   isMedicalFilename,
@@ -25,6 +30,8 @@ import {
 import {
   evaluateDocumentValidity,
   getTodayIsoDate,
+  normalizeChineseStudyCertificateRecord,
+  normalizeChineseVisaRecord,
   normalizeCscaScoreReportRecord,
   normalizeEnglishProficiencyRecord,
 } from '../utils/docValidity.ts';
@@ -163,6 +170,9 @@ export interface ResolutionEngineOutput {
   documentValidityAlerts: DocumentValidityRecord[];
   englishProficiency?: EnglishProficiencyRecord;
   cscaScoreReport?: CscaScoreReportRecord;
+  studentInChina?: StudentInChinaStatus;
+  chineseStudyCertificate?: ChineseStudyCertificateRecord;
+  chineseVisa?: ChineseVisaRecord;
   scholaroInfo: {
     country: string;
     level: string;
@@ -351,7 +361,11 @@ export async function runFieldResolutionEngine(
       await Promise.all(runners);
     };
 
-    await runWithConcurrency(docs, 12, async (doc) => {
+    const configuredConcurrency = Math.max(
+      1,
+      Math.min(6, getRuntimeCrmConfig().aiEngine.maxConcurrency || 4)
+    );
+    await runWithConcurrency(docs, configuredConcurrency, async (doc) => {
       if (isTxtEmailOrEmptyDoc(doc)) {
         detectedTypesByTempId[doc.tempId] = 'Other';
         rawExtractionsByTempId[doc.tempId] = {};
@@ -384,7 +398,7 @@ export async function runFieldResolutionEngine(
         if (msg.includes('GEMINI_API_KEY')) {
           throw err;
         }
-        console.error(`Primary scan error for ${doc.fileName}:`, msg);
+        console.warn(`Primary scan warning for ${doc.fileName}:`, msg);
         detectedTypesByTempId[doc.tempId] = resolvedType;
         rawExtractionsByTempId[doc.tempId] = { __error: msg };
         callbacks.onFileCompleted?.(doc, resolvedType, rawExtractionsByTempId[doc.tempId]);
@@ -752,12 +766,18 @@ export async function runFieldResolutionEngine(
     if (
       raw.docCategory === 'english_proficiency' ||
       raw.docCategory === 'csca_score_report' ||
+      raw.docCategory === 'chinese_study_certificate' ||
+      raw.docCategory === 'chinese_visa' ||
       raw.docCategory === 'medical' ||
       raw.docCategory === 'non_criminal' ||
       isEnglishProficiencyFilename(eDoc.fileName) ||
       isCscaScoreFilename(eDoc.fileName) ||
+      isChineseStudyCertificateFilename(eDoc.fileName) ||
+      isChineseVisaFilename(eDoc.fileName) ||
       isMedicalFilename(eDoc.fileName) ||
-      isNonCriminalFilename(eDoc.fileName)
+      isNonCriminalFilename(eDoc.fileName) ||
+      Boolean(raw.chineseStudyCertificate && typeof raw.chineseStudyCertificate === 'object') ||
+      Boolean(raw.chineseVisa && typeof raw.chineseVisa === 'object')
     ) {
       continue;
     }
@@ -833,11 +853,13 @@ export async function runFieldResolutionEngine(
     }
   }
 
-  // --- E. OTHER DOCS METADATA, COMPLIANCE VALIDITY (MEDICAL / NON-CRIMINAL), ENGLISH PROFICIENCY & CSCA ---
+  // --- E. OTHER DOCS METADATA, COMPLIANCE VALIDITY (MEDICAL / NON-CRIMINAL), ENGLISH PROFICIENCY, CSCA, CHINA STUDY CERT & VISA ---
   const referenceDateIso = callbacks.referenceDateIso || getTodayIsoDate();
   const validityByKind = new Map<ComplianceDocKind, DocumentValidityRecord>();
   const englishCandidates: EnglishProficiencyRecord[] = [];
   const cscaCandidates: CscaScoreReportRecord[] = [];
+  const chineseStudyCandidates: ChineseStudyCertificateRecord[] = [];
+  const chineseVisaCandidates: ChineseVisaRecord[] = [];
 
   for (const oDoc of docs) {
     const oType = detectedTypesByTempId[oDoc.tempId] || 'Other';
@@ -855,6 +877,14 @@ export async function runFieldResolutionEngine(
       rawCategory === 'csca_score_report' ||
       isCscaScoreFilename(oDoc.fileName) ||
       Boolean(raw.cscaScoreReport && typeof raw.cscaScoreReport === 'object');
+    const isChineseStudyDoc =
+      rawCategory === 'chinese_study_certificate' ||
+      isChineseStudyCertificateFilename(oDoc.fileName) ||
+      Boolean(raw.chineseStudyCertificate && typeof raw.chineseStudyCertificate === 'object');
+    const isChineseVisaDoc =
+      rawCategory === 'chinese_visa' ||
+      isChineseVisaFilename(oDoc.fileName) ||
+      Boolean(raw.chineseVisa && typeof raw.chineseVisa === 'object');
 
     const issueDateIso =
       normalizeIsoDate(raw.issueDate as string | undefined) ||
@@ -922,7 +952,53 @@ export async function runFieldResolutionEngine(
       }
     }
 
-    if (oType !== 'Birth Certificate' && oType !== 'Bank Certificate' && oType !== 'Other') {
+    let parsedChineseStudy: ChineseStudyCertificateRecord | null = null;
+    if (isChineseStudyDoc) {
+      parsedChineseStudy = normalizeChineseStudyCertificateRecord(raw, oDoc.fileName);
+      if (parsedChineseStudy) {
+        parsedChineseStudy.enrollmentDate =
+          normalizeIsoDate(parsedChineseStudy.enrollmentDate) || parsedChineseStudy.enrollmentDate;
+        parsedChineseStudy.expectedGraduationDate =
+          normalizeIsoDate(parsedChineseStudy.expectedGraduationDate) ||
+          parsedChineseStudy.expectedGraduationDate;
+        parsedChineseStudy.issueDate =
+          normalizeIsoDate(parsedChineseStudy.issueDate) ||
+          parsedChineseStudy.issueDate ||
+          issueDateIso;
+        if (
+          !parsedChineseStudy.studyDuration &&
+          parsedChineseStudy.enrollmentDate &&
+          parsedChineseStudy.expectedGraduationDate
+        ) {
+          parsedChineseStudy.studyDuration = `${parsedChineseStudy.enrollmentDate} TO ${parsedChineseStudy.expectedGraduationDate}`;
+        }
+        chineseStudyCandidates.push(parsedChineseStudy);
+      }
+    }
+
+    let parsedChineseVisa: ChineseVisaRecord | null = null;
+    if (isChineseVisaDoc) {
+      parsedChineseVisa = normalizeChineseVisaRecord(raw, oDoc.fileName);
+      if (parsedChineseVisa) {
+        parsedChineseVisa.issueDate =
+          normalizeIsoDate(parsedChineseVisa.issueDate) ||
+          parsedChineseVisa.issueDate ||
+          issueDateIso;
+        parsedChineseVisa.expiryDate =
+          normalizeIsoDate(parsedChineseVisa.expiryDate) ||
+          parsedChineseVisa.expiryDate ||
+          expiryDateIso;
+        chineseVisaCandidates.push(parsedChineseVisa);
+      }
+    }
+
+    if (
+      oType !== 'Birth Certificate' &&
+      oType !== 'Bank Certificate' &&
+      oType !== 'Other' &&
+      !parsedChineseStudy &&
+      !parsedChineseVisa
+    ) {
       continue;
     }
 
@@ -939,6 +1015,10 @@ export async function runFieldResolutionEngine(
           ? 'english_proficiency'
           : isCscaDoc
           ? 'csca_score_report'
+          : isChineseStudyDoc
+          ? 'chinese_study_certificate'
+          : isChineseVisaDoc
+          ? 'chinese_visa'
           : undefined),
       personName: typeof raw.personName === 'string' ? raw.personName : undefined,
       dateOfBirth: typeof raw.dateOfBirth === 'string' ? raw.dateOfBirth : undefined,
@@ -950,7 +1030,23 @@ export async function runFieldResolutionEngine(
       validityMonths: validityMonthsNum ?? null,
       englishProficiency: parsedEnglish || undefined,
       cscaScoreReport: parsedCsca || undefined,
+      chineseStudyCertificate: parsedChineseStudy || undefined,
+      chineseVisa: parsedChineseVisa || undefined,
     });
+
+    if (parsedChineseVisa?.passportNumber && !fields.passportNumber.value) {
+      emitField({
+        key: 'passportNumber',
+        numberLabel: '1',
+        label: 'Passport Number',
+        group: 'passport',
+        value: parsedChineseVisa.passportNumber.trim().toUpperCase(),
+        confidence: 0.85,
+        source_document: oDoc.fileName,
+        source_type: 'fallback',
+        status: 'OK',
+      });
+    }
 
     if (parsedCsca) {
       if (!fields.passportNumber.value && parsedCsca.passportNumber) {
@@ -1627,6 +1723,30 @@ export async function runFieldResolutionEngine(
     return scoreOf(b) - scoreOf(a);
   })[0];
 
+  const chineseStudyCertificate = chineseStudyCandidates.sort((a, b) => {
+    const scoreOf = (r: ChineseStudyCertificateRecord) =>
+      (r.universityName ? 4 : 0) +
+      (r.major ? 3 : 0) +
+      (r.studyDuration ? 3 : 0) +
+      (r.degreeLevel ? 1 : 0) +
+      (r.studentId ? 1 : 0) +
+      (r.issueDate ? 1 : 0);
+    return scoreOf(b) - scoreOf(a);
+  })[0];
+
+  const chineseVisa = chineseVisaCandidates.sort((a, b) => {
+    const scoreOf = (r: ChineseVisaRecord) =>
+      (r.visaType ? 4 : 0) +
+      (r.visaNumber ? 4 : 0) +
+      (r.expiryDate ? 3 : 0) +
+      (r.issueDate ? 2 : 0) +
+      (r.issuingPlace || r.issuingAuthority ? 1 : 0);
+    return scoreOf(b) - scoreOf(a);
+  })[0];
+
+  const studentInChina: StudentInChinaStatus =
+    chineseStudyCertificate || chineseVisa ? 'yes' : 'no';
+
   const portfolioProfile: PortfolioExtendedProfile = {
     gender: upperTrim(pRaw.gender) || pMrz?.gender || pickPersonalExt('gender'),
     religion: pickPersonalExt('religion'),
@@ -1679,6 +1799,9 @@ export async function runFieldResolutionEngine(
       : {}),
     ...(englishProficiency ? { englishProficiency } : {}),
     ...(cscaScoreReport ? { cscaScoreReport } : {}),
+    studentInChina,
+    ...(chineseStudyCertificate ? { chineseStudyCertificate } : {}),
+    ...(chineseVisa ? { chineseVisa } : {}),
   };
 
   return {
@@ -1689,6 +1812,9 @@ export async function runFieldResolutionEngine(
     documentValidityAlerts,
     ...(englishProficiency ? { englishProficiency } : {}),
     ...(cscaScoreReport ? { cscaScoreReport } : {}),
+    studentInChina,
+    ...(chineseStudyCertificate ? { chineseStudyCertificate } : {}),
+    ...(chineseVisa ? { chineseVisa } : {}),
     scholaroInfo: {
       country: scholaroMeta?.countryKey || fields.nationality.value || '',
       level: scholaroMeta?.levelKey || detectedEduLevel,

@@ -225,16 +225,65 @@ Return strict JSON:
 - confidences (object mapping extracted keys to float 0.0 - 1.0)
 - contextSnippets (object with verbatim lines proving certificateNumber, subjects/scores, verificationCode, and dates)`;
 
-export const OTHER_DOC_PROMPT = `You are an expert student admissions document extractor inspecting a Birth Certificate, Student National ID Card, Non-Criminal / Police Clearance Certificate, Medical Report, English Proficiency Certificate (Duolingo / IELTS / TOEFL / PTE / MOI), CSCA Score Report / CSCA Score Certificate (成绩单), Bank Certificate, or Supporting Document.
-Deeply extract ANY visible parent names, parent IDs/DOBs, document validity dates, English proficiency scores, CSCA score report data, or student portfolio fields as strict JSON (NEVER extract or override student email from non-.txt documents):
+export const CHINESE_STUDY_CERTIFICATE_PROMPT = `You are an expert Chinese university Enrollment / Study Certificate (在读证明 / Study Certificate) extractor.
+Inspect this document carefully to extract the student's CURRENT Chinese university enrollment details accurately.
+
+Return strict JSON:
+- docCategory ("chinese_study_certificate")
+- personName (string | null, uppercase full name)
+- passportNumber (string | null, uppercase if printed)
+- issueDate (YYYY-MM-DD | null — certificate issue date)
+- chineseStudyCertificate: {
+    "detected": true,
+    "universityName": "<Chinese university name in UPPERCASE e.g. BEIHANG UNIVERSITY, ZHEJIANG UNIVERSITY>",
+    "major": "<major / program in UPPERCASE e.g. COMPUTER SCIENCE AND TECHNOLOGY, MBBS, CHINESE LANGUAGE>",
+    "studyDuration": "<study period/duration e.g. '2023-09-01 TO 2027-06-30' or '4 YEARS'>",
+    "degreeLevel": "<e.g. BACHELOR, MASTER, PHD, NON-DEGREE / CHINESE LANGUAGE>",
+    "enrollmentDate": "YYYY-MM-DD | '' (admission / start date if printed)",
+    "expectedGraduationDate": "YYYY-MM-DD | '' (expected completion / graduation date if printed)",
+    "studentId": "<university student ID number if printed or ''>",
+    "certificateNumber": "<certificate reference / serial number or ''>",
+    "issueDate": "YYYY-MM-DD | '' (date certificate was issued)",
+    "notes": "<short note e.g. current year/semester, faculty/school, or teaching language>"
+  }
+- confidences (object mapping extracted keys to float 0.0 - 1.0)
+- contextSnippets (object with verbatim lines proving universityName, major, studyDuration, and issueDate)`;
+
+export const CHINESE_VISA_PROMPT = `You are an expert Chinese Visa & Foreigner Residence Permit (中华人民共和国签证 / 外国人居留许可) extractor.
+Inspect this Chinese Visa sticker or Chinese Residence Permit carefully and extract ALL printed visa fields, dates, passport number, and issuing details accurately.
+
+Return strict JSON:
+- docCategory ("chinese_visa")
+- personName (string | null, uppercase full name)
+- passportNumber (string | null, uppercase)
+- issueDate (YYYY-MM-DD | null — Date of Issue / 签发日期)
+- expiryDate (YYYY-MM-DD | null — Enter Before / Valid Until / 有效期至)
+- chineseVisa: {
+    "detected": true,
+    "visaType": "<exact type/category in UPPERCASE e.g. X1, X2, RESIDENCE PERMIT (STUDY), L, Z>",
+    "visaNumber": "<Visa / Residence Permit number in UPPERCASE>",
+    "issueDate": "YYYY-MM-DD | '' (Date of Issue / 签发日期)",
+    "expiryDate": "YYYY-MM-DD | '' (Enter Before / Valid Until / 有效期至)",
+    "entries": "<Entries e.g. 01, 02, M (MULTIPLE), ZERO (00)>",
+    "durationOfStay": "<Duration of Stay e.g. 000, 180 DAYS, 365 DAYS>",
+    "issuingAuthority": "<Issuing Authority e.g. EXIT-ENTRY ADMINISTRATION, MINISTRY OF FOREIGN AFFAIRS, EMBASSY OF PRC>",
+    "issuingPlace": "<Place of Issue in UPPERCASE e.g. BEIJING, GUANGZHOU, DHAKA>",
+    "passportNumber": "<Passport No. printed on visa in UPPERCASE>",
+    "notes": "<Purpose / Remarks e.g. STUDY / 学习 or any extra printed notes>"
+  }
+- confidences (object mapping extracted keys to float 0.0 - 1.0)
+- contextSnippets (object with verbatim lines proving visaType, visaNumber, issueDate, and expiryDate)`;
+
+export const OTHER_DOC_PROMPT = `You are an expert student admissions document extractor inspecting a Birth Certificate, Student National ID Card, Non-Criminal / Police Clearance Certificate, Medical Report, English Proficiency Certificate (Duolingo / IELTS / TOEFL / PTE / MOI), CSCA Score Report / CSCA Score Certificate (成绩单), Chinese Study Certificate (在读证明 / current enrollment certificate from a Chinese university), Chinese Visa / Residence Permit (中国签证 / 外国人居留许可), Bank Certificate, or Supporting Document.
+Deeply extract ANY visible parent names, parent IDs/DOBs, document validity dates, English proficiency scores, CSCA score report data, Chinese Study Certificate data, Chinese Visa data, or student portfolio fields as strict JSON (NEVER extract or override student email from non-.txt documents):
 - detectedType ("Birth Certificate" | "Bank Certificate" | "Passport" | "Application Form" | "Father NID/Passport" | "Mother NID/Passport" | "Transcript" | "Certificate" | "Other")
-- docCategory ("medical" | "non_criminal" | "english_proficiency" | "csca_score_report" | "birth_certificate" | "bank_certificate" | "student_id" | "other")
+- docCategory ("medical" | "non_criminal" | "english_proficiency" | "csca_score_report" | "chinese_study_certificate" | "chinese_visa" | "birth_certificate" | "bank_certificate" | "student_id" | "other")
 - personName (string | null, uppercase)
 - dateOfBirth (YYYY-MM-DD | null)
 - placeOfBirth (string | null, uppercase)
 - gender ("MALE" | "FEMALE" | null)
 - nationality (string | null, uppercase)
-- passportNumber (string | null, uppercase — if printed e.g. on CSCA Score Report or ID)
+- passportNumber (string | null, uppercase — if printed e.g. on CSCA Score Report, Chinese Visa, Study Certificate, or ID)
 - phone (string | null, with country code if present)
 - address (string | null, single-line uppercase)
 - fatherName (string | null, uppercase — check phrases like "Fils de / Son of / Father / Pere")
@@ -249,16 +298,18 @@ Deeply extract ANY visible parent names, parent IDs/DOBs, document validity date
 - physicalStatus (string | null, uppercase e.g. HEALTHY)
 - accountHolder (string | null)
 - balance (string | null)
-- issueDate (YYYY-MM-DD | null — exam date, checkup date, test date, or issue date)
+- issueDate (YYYY-MM-DD | null — exam date, checkup date, test date, visa issue date, or certificate issue date)
 - expiryDate (YYYY-MM-DD | null — explicit valid-until / expiry date if printed)
 - validityMonths (number | null — explicit validity months if printed e.g. 6)
 - englishProficiency (object | null — ONLY if this is an English Proficiency Certificate / Duolingo / IELTS / TOEFL / PTE / MOI: { detected: true, testType: "DUOLINGO"|"IELTS"|"TOEFL"|"PTE"|"MOI"|"OTHER", testName, overallScore, testDate, expiryDate, certificateNumber, cefrLevel, subscores: { listening, reading, writing, speaking, literacy, comprehension, conversation, production }, notes })
 - cscaScoreReport (object | null — ONLY if this is a CSCA Score Report / CSCA Score Certificate: { detected: true, certificateNumber, testDate, issueDate, testCenterCode, testFormat, verificationCode, issuingAuthority, fullName, gender, dateOfBirth, passportNumber, nationality, subjects: [{ subject, language, score }], notes })
+- chineseStudyCertificate (object | null — ONLY if this is a Chinese Study Certificate / 在读证明 / Enrollment Certificate issued by a Chinese university confirming the student is currently studying in China: { detected: true, universityName, major, studyDuration, degreeLevel, enrollmentDate, expectedGraduationDate, studentId, certificateNumber, issueDate, notes })
+- chineseVisa (object | null — ONLY if this is a Chinese Visa / Residence Permit sticker or card issued by China: { detected: true, visaType, visaNumber, issueDate, expiryDate, entries, durationOfStay, issuingAuthority, issuingPlace, passportNumber, notes })
 - confidences (object mapping extracted keys to float 0.0 - 1.0)`;
 
 export const CLASSIFY_AND_EXTRACT_AUTO_PROMPT = `First classify this document as EXACTLY one of:
 "Passport", "Application Form", "Father NID/Passport", "Mother NID/Passport", "Transcript", "Certificate", "Birth Certificate", "Bank Certificate", "Other".
-NOTE: Medical Reports, Non-Criminal / Police Clearance Certificates, English Proficiency Certificates (Duolingo, IELTS, TOEFL, PTE, MOI), and CSCA Score Reports / CSCA Score Certificates MUST be classified as "Other" (reserve "Certificate" ONLY for academic graduation diplomas/certificates like High School, SSC, HSC, Bachelor).
+NOTE: Medical Reports, Non-Criminal / Police Clearance Certificates, English Proficiency Certificates (Duolingo, IELTS, TOEFL, PTE, MOI), CSCA Score Reports / CSCA Score Certificates, Chinese Study Certificates (在读证明 / current enrollment certificates at a Chinese university), and Chinese Visas / Residence Permits (X1/X2 Visa, 外国人居留许可) MUST be classified as "Other" (reserve "Certificate" ONLY for graduation diplomas/certificates like High School, SSC, HSC, Bachelor).
 Then extract all relevant fields for that document type into strict JSON under "detectedType" and "payload".`;
 
 export function buildGapFillingPrompt(
@@ -299,10 +350,10 @@ STRICT RULES BY DOCUMENT TYPE:
    phone (normalized with country code e.g. +66970765546), email (lowercase), address (single-line UPPERCASE), addressCountry (UPPERCASE COUNTRY NAME e.g. MOROCCO, GUINEA, NOT adjective), addressProvince, addressCity, addressZip, gender ("MALE"|"FEMALE"|null), religion, maritalStatus, country (UPPERCASE COUNTRY NAME), currentOccupation, drugHistory, physicalStatus, fatherName (uppercase), fatherOccupation, fatherOrganization, fatherDob, fatherIdOrPassport, motherName (uppercase), motherOccupation, motherOrganization, motherDob, motherIdOrPassport, juniorHighName, juniorHighDuration, juniorHighMajor, seniorHighName, seniorHighDuration, seniorHighMajor, confidences, contextSnippets.
 3. "Father NID/Passport" or "Mother NID/Passport" -> inspect document content carefully to distinguish Father vs Mother (even if filename says "Father's or Mother's ID"), classify accurately in detectedTypes[fileName], and extract into byFile[fileName]:
    name (uppercase), dateOfBirth (YYYY-MM-DD), idOrPassportNumber (uppercase), idDocumentKind ("passport" | "nid"), occupation, confidences, contextSnippets.
-4. "Transcript" or "Certificate" -> (academic school/university graduation documents ONLY; classify Medical, Non-Criminal, English Proficiency Certificates, and CSCA Score Reports/Certificates as "Other") extract into byFile[fileName]:
+4. "Transcript" or "Certificate" -> (previous/graduated academic school/university documents ONLY; classify Medical, Non-Criminal, English Proficiency Certificates, CSCA Score Reports, Chinese Study Certificates / 在读证明, and Chinese Visas / Residence Permits as "Other") extract into byFile[fileName]:
    institutionName (uppercase actual school/university name — NEVER return Ministry/Exam Board when a school/Etablissement name appears), subjectMajor (uppercase track/series/major e.g. SCIENCES SOCIALES, GENERAL SCIENCE), educationLevel ("junior_high" | "senior_high" | "diploma" | "bachelor" | "master" | "phd" | "unknown" — classify 12th grade/Terminale/Lycee/HSC/WASSCE/Baccalaureat/High School as "senior_high"), diplomaReceived (uppercase certificate/diploma title), explicitStartDate (YYYY-MM-DD or null ONLY if explicitly printed multi-year start >= 18 months before end, NEVER 1-year Grade 12 transcripts or exam session dates), graduationOrEndDate (YYYY-MM-DD or YYYY-MM or YYYY), confidences, contextSnippets.
-5. "Birth Certificate", "Bank Certificate", "Other" (including Student National ID card, Non-Criminal / Police Clearance Certificate, Medical Report, English Proficiency Certificate such as Duolingo/IELTS/TOEFL/PTE/MOI, CSCA Score Report / CSCA Score Certificate) -> deeply inspect and extract into byFile[fileName]:
-   docCategory ("medical" | "non_criminal" | "english_proficiency" | "csca_score_report" | "birth_certificate" | "bank_certificate" | "student_id" | "other"), personName, dateOfBirth, placeOfBirth, gender, nationality, passportNumber, phone, address, fatherName (uppercase — check "Fils de"/"Son of"/"Pere"/"Father"), motherName (uppercase — check "Et de"/"Mere"/"Mother"), fatherDob, motherDob, fatherIdOrPassport, motherIdOrPassport, religion, maritalStatus, drugHistory, physicalStatus, accountHolder, balance, issueDate (YYYY-MM-DD — exam/checkup/test/issue date), expiryDate (YYYY-MM-DD — explicit valid-until date if printed), validityMonths (number if printed e.g. 6), for any English Proficiency Certificate include englishProficiency: { detected: true, testType: "DUOLINGO"|"IELTS"|"TOEFL"|"PTE"|"MOI"|"OTHER", testName, overallScore, testDate, expiryDate, certificateNumber, cefrLevel, subscores: { listening, reading, writing, speaking, literacy, comprehension, conversation, production }, notes }, and for any CSCA Score Report / CSCA Score Certificate include cscaScoreReport: { detected: true, certificateNumber, testDate, issueDate, testCenterCode, testFormat, verificationCode, issuingAuthority, fullName, gender, dateOfBirth, passportNumber, nationality, subjects: [{ subject, language, score }], notes } (and if CV/Resume, include all fields from rule 2).
+5. "Birth Certificate", "Bank Certificate", "Other" (including Student National ID card, Non-Criminal / Police Clearance Certificate, Medical Report, English Proficiency Certificate such as Duolingo/IELTS/TOEFL/PTE/MOI, CSCA Score Report / CSCA Score Certificate, Chinese Study Certificate / 在读证明 confirming current study at a Chinese university, Chinese Visa / Residence Permit) -> deeply inspect and extract into byFile[fileName]:
+   docCategory ("medical" | "non_criminal" | "english_proficiency" | "csca_score_report" | "chinese_study_certificate" | "chinese_visa" | "birth_certificate" | "bank_certificate" | "student_id" | "other"), personName, dateOfBirth, placeOfBirth, gender, nationality, passportNumber, phone, address, fatherName (uppercase — check "Fils de"/"Son of"/"Pere"/"Father"), motherName (uppercase — check "Et de"/"Mere"/"Mother"), fatherDob, motherDob, fatherIdOrPassport, motherIdOrPassport, religion, maritalStatus, drugHistory, physicalStatus, accountHolder, balance, issueDate (YYYY-MM-DD — exam/checkup/test/visa/issue date), expiryDate (YYYY-MM-DD — explicit valid-until date if printed), validityMonths (number if printed e.g. 6), for any English Proficiency Certificate include englishProficiency: { detected: true, testType: "DUOLINGO"|"IELTS"|"TOEFL"|"PTE"|"MOI"|"OTHER", testName, overallScore, testDate, expiryDate, certificateNumber, cefrLevel, subscores: { listening, reading, writing, speaking, literacy, comprehension, conversation, production }, notes }, for any CSCA Score Report / CSCA Score Certificate include cscaScoreReport: { detected: true, certificateNumber, testDate, issueDate, testCenterCode, testFormat, verificationCode, issuingAuthority, fullName, gender, dateOfBirth, passportNumber, nationality, subjects: [{ subject, language, score }], notes }, for any Chinese Study Certificate (在读证明 / current study in China) include chineseStudyCertificate: { detected: true, universityName, major, studyDuration, degreeLevel, enrollmentDate, expectedGraduationDate, studentId, certificateNumber, issueDate, notes }, and for any Chinese Visa / Residence Permit include chineseVisa: { detected: true, visaType, visaNumber, issueDate, expiryDate, entries, durationOfStay, issuingAuthority, issuingPlace, passportNumber, notes } (and if CV/Resume, include all fields from rule 2).
 
 GAP-FILLING RULE:
 If ANY of the 16 student fields (passportNumber, surname, givenName, nationality, placeOfBirth, dateOfBirth, passportIssueDate, passportExpiryDate, phone, email, address, fatherName, motherName, institutionName, subjectMajor, duration) is missing or unreadable in its primary document, search the OTHER attached documents and add every match (including differing candidates if documents conflict) into "fallbackFindings":

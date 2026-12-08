@@ -746,17 +746,17 @@ export function CrossCheckModal({
       aria-modal="true"
       aria-label="Pre-Submission Cross-Check"
     >
-      <div className="flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#0B1F3A]/20 bg-white shadow-2xl dark:border-white/15 dark:bg-[#0B192E]">
+      <div className="flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border-2 border-[#141414] bg-white shadow-2xl dark:border-white/15 dark:bg-[#24111C]">
         {/* Modal Action Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#0B1F3A]/10 bg-[#FAF7F0] px-4 py-3 sm:px-5 dark:border-white/10 dark:bg-[#071324]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#141414]/20 bg-white px-4 py-3 sm:px-5 dark:border-white/10 dark:bg-[#190C14]">
           <div className="flex items-center gap-2.5">
             <ClipboardCheck className="h-5 w-5 text-[#103945] dark:text-[#E9AA35]" />
             <div>
-              <h2 className="font-serif-display text-base font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+              <h2 className="font-serif-display text-base font-bold text-[#141414] dark:text-[#FFF0F6]">
                 Pre-Submission Cross-Check
               </h2>
               {student && (
-                <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+                <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                   {checkedCount}/{rowsWithState.length} verified
                   {flaggedCount > 0
                     ? ` · ${flaggedCount} need${flaggedCount === 1 ? 's' : ''} attention`
@@ -773,7 +773,7 @@ export function CrossCheckModal({
                 value={selectedApp?.id ?? ''}
                 onChange={(e) => setSelectedAppId(Number(e.target.value))}
                 aria-label="Select university application"
-                className="max-w-[200px] rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0B1F3A] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                className="max-w-[200px] rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141414] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
               >
                 {student.applications.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -788,7 +788,7 @@ export function CrossCheckModal({
                 <button
                   type="button"
                   onClick={handleMarkAllChecked}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0B1F3A] transition hover:bg-slate-50 dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0] dark:hover:bg-white/10"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141414] transition hover:bg-slate-50 dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6] dark:hover:bg-white/10"
                 >
                   <CheckSquare className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                   <span>Check All</span>
@@ -797,7 +797,7 @@ export function CrossCheckModal({
                   type="button"
                   onClick={handleResetAuto}
                   title="Re-run automatic validation checks"
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#526075] transition hover:text-[#0B1F3A] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#9CB0C9] dark:hover:text-white"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#2E1320] transition hover:text-[#141414] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#E3AFC6] dark:hover:text-white"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Auto</span>
@@ -806,7 +806,7 @@ export function CrossCheckModal({
                   type="button"
                   disabled={exporting !== null}
                   onClick={() => void handleExport('jpg')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E9AA35] px-3 py-1.5 text-xs font-bold text-[#0B1F3A] shadow-xs transition hover:bg-[#d99923] disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E9AA35] px-3 py-1.5 text-xs font-bold text-[#141414] shadow-xs transition hover:bg-[#d99923] disabled:opacity-60"
                 >
                   {exporting === 'jpg' ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -819,7 +819,7 @@ export function CrossCheckModal({
                   type="button"
                   disabled={exporting !== null}
                   onClick={() => void handleExport('pdf')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#103945] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0b2a34] disabled:opacity-60 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414] bg-white px-3 py-1.5 text-xs font-bold text-[#141414] shadow-xs transition hover:bg-[#FEF9D7] disabled:opacity-60 dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]"
                 >
                   {exporting === 'pdf' ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -835,7 +835,7 @@ export function CrossCheckModal({
               type="button"
               onClick={onClose}
               aria-label="Close cross-check"
-              className="rounded-lg p-1.5 text-[#526075] transition hover:bg-black/5 hover:text-[#0B1F3A] dark:text-[#9CB0C9] dark:hover:bg-white/10 dark:hover:text-white"
+              className="rounded-lg p-1.5 text-[#2E1320] transition hover:bg-black/5 hover:text-[#141414] dark:text-[#E3AFC6] dark:hover:bg-white/10 dark:hover:text-white"
             >
               <X className="h-5 w-5" />
             </button>
@@ -843,11 +843,11 @@ export function CrossCheckModal({
         </div>
 
         {/* Scrollable Sheet Body */}
-        <div className="overflow-y-auto bg-slate-100 p-4 sm:p-6 dark:bg-[#071324]">
+        <div className="overflow-y-auto bg-slate-100 p-4 sm:p-6 dark:bg-[#190C14]">
           {loading ? (
-            <div className="flex h-72 flex-col items-center justify-center gap-2 rounded-xl border border-[#0B1F3A]/10 bg-white dark:border-white/10 dark:bg-[#0E223D]">
+            <div className="flex h-72 flex-col items-center justify-center gap-2 rounded-xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white dark:border-white/10 dark:bg-[#2A1421]">
               <Loader2 className="h-7 w-7 animate-spin text-[#103945] dark:text-[#E9AA35]" />
-              <p className="text-sm font-medium text-[#526075] dark:text-[#9CB0C9]">
+              <p className="text-sm font-medium text-[#2E1320] dark:text-[#E3AFC6]">
                 Preparing student Cross-Check sheet...
               </p>
             </div>
@@ -856,7 +856,7 @@ export function CrossCheckModal({
               {error}
             </div>
           ) : student ? (
-            <div className="mx-auto overflow-hidden rounded-lg border border-[#0B1F3A]/15 bg-white shadow-lg">
+            <div className="mx-auto overflow-hidden rounded-lg border-2 border-[#141414] bg-white shadow-lg">
               {/* Dark Teal Header matching reference design */}
               <div className="flex flex-wrap items-center justify-between gap-4 border-b-4 border-[#E9AA35] bg-[#103945] px-6 py-5 text-white">
                 <div>
@@ -899,7 +899,7 @@ export function CrossCheckModal({
                         <span className="w-20 shrink-0 text-[10px] font-semibold tracking-wider text-white/70 uppercase">
                           Major
                         </span>
-                        <span className="text-xs font-semibold tracking-wide text-[#F3D283]">
+                        <span className="text-xs font-semibold tracking-wide text-[#F5EE9D]">
                           {cleanUpper(selectedApp.majorName)}
                         </span>
                       </div>

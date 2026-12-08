@@ -67,6 +67,33 @@ export class LocalDiskStorage implements IFileStorage {
     const targetPath = this.resolveSafePath(storageKey);
     await fs.rm(targetPath, { force: true });
   }
+
+  async pruneOlderThan(prefix: string, maxAgeMs: number): Promise<void> {
+    const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!safePrefix) return;
+    try {
+      const dirPath = this.resolveSafePath(safePrefix);
+      const entries = await fs.readdir(dirPath, { withFileTypes: true });
+      const cutoff = Date.now() - Math.max(60_000, maxAgeMs);
+      await Promise.all(
+        entries
+          .filter((e) => e.isFile())
+          .map(async (e) => {
+            const fullPath = path.join(dirPath, e.name);
+            try {
+              const stat = await fs.stat(fullPath);
+              if (stat.mtimeMs < cutoff) {
+                await fs.rm(fullPath, { force: true });
+              }
+            } catch {
+              // Ignore per-file stat/rm errors
+            }
+          })
+      );
+    } catch {
+      // Directory may not exist yet
+    }
+  }
 }
 
 export class PersistentDbStorage implements IFileStorage {
@@ -144,3 +171,4 @@ export function createFileStorage(): IFileStorage {
 }
 
 export const fileStorage: IFileStorage = createFileStorage();
+export const guetTempStorage = new LocalDiskStorage();

@@ -34,11 +34,15 @@ import {
 import {
   evaluateDocumentValidity,
   getTodayIsoDate,
+  normalizeChineseStudyCertificateRecord,
+  normalizeChineseVisaRecord,
   normalizeCscaScoreReportRecord,
   normalizeEnglishProficiencyRecord,
 } from '../utils/docValidity';
 import { optimizeDocumentFile } from '../utils/imageOptimizer';
 import {
+  type ChineseStudyCertificateRecord,
+  type ChineseVisaRecord,
   type CscaScoreReportRecord,
   type DocumentType,
   type DocumentValidityRecord,
@@ -49,6 +53,7 @@ import {
   type ResolvedFieldsMap,
   type ScanJobResult,
   type ScanSSEEvent,
+  type StudentInChinaStatus,
   type UniversityDefaultCredentials,
   type UniversityItem,
 } from '../types/crm';
@@ -143,6 +148,12 @@ export function ScanDocumentsPage({
     useState<EnglishProficiencyRecord | null>(null);
   const [editedCscaScoreReport, setEditedCscaScoreReport] =
     useState<CscaScoreReportRecord | null>(null);
+  const [editedStudentInChina, setEditedStudentInChina] =
+    useState<StudentInChinaStatus>('no');
+  const [editedChineseStudyCertificate, setEditedChineseStudyCertificate] =
+    useState<ChineseStudyCertificateRecord | null>(null);
+  const [editedChineseVisa, setEditedChineseVisa] =
+    useState<ChineseVisaRecord | null>(null);
   const [selectedFieldKey, setSelectedFieldKey] = useState<string>('passportNumber');
   const [activePreviewDocName, setActivePreviewDocName] = useState<string>('');
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string>('');
@@ -367,6 +378,9 @@ export function ScanDocumentsPage({
     setScanError(null);
     setEditedEnglishProficiency(null);
     setEditedCscaScoreReport(null);
+    setEditedStudentInChina('no');
+    setEditedChineseStudyCertificate(null);
+    setEditedChineseVisa(null);
     setStep('scanning');
     setLiveFindings([]);
     setActivePassMessage('Optimizing images & scanning in one fast pass...');
@@ -471,6 +485,19 @@ export function ScanDocumentsPage({
         const csca =
           result.cscaScoreReport || result.portfolioProfile?.cscaScoreReport || null;
         setEditedCscaScoreReport(csca ? structuredClone(csca) : null);
+        const chinaStudy =
+          result.chineseStudyCertificate ||
+          result.portfolioProfile?.chineseStudyCertificate ||
+          null;
+        setEditedChineseStudyCertificate(chinaStudy ? structuredClone(chinaStudy) : null);
+        const chinaVisa =
+          result.chineseVisa || result.portfolioProfile?.chineseVisa || null;
+        setEditedChineseVisa(chinaVisa ? structuredClone(chinaVisa) : null);
+        const inChina =
+          result.studentInChina ||
+          result.portfolioProfile?.studentInChina ||
+          (chinaStudy || chinaVisa ? 'yes' : 'no');
+        setEditedStudentInChina(inChina);
         setActivePreviewDocName(result.documents[0]?.fileName || '');
         setStep('review');
         onNotify(
@@ -741,6 +768,54 @@ export function ScanDocumentsPage({
     );
   }
 
+  function createEmptyScanChineseStudy(): ChineseStudyCertificateRecord {
+    return {
+      detected: true,
+      universityName: '',
+      major: '',
+      studyDuration: '',
+      degreeLevel: '',
+      enrollmentDate: '',
+      expectedGraduationDate: '',
+      studentId: '',
+      certificateNumber: '',
+      issueDate: '',
+      notes: '',
+      sourceFileName: '',
+    };
+  }
+
+  function updateChineseStudyField<K extends keyof ChineseStudyCertificateRecord>(
+    key: K,
+    value: ChineseStudyCertificateRecord[K]
+  ) {
+    setEditedChineseStudyCertificate((prev) => (prev ? { ...prev, [key]: value } : prev));
+  }
+
+  function createEmptyScanChineseVisa(): ChineseVisaRecord {
+    return {
+      detected: true,
+      visaType: '',
+      visaNumber: '',
+      issueDate: '',
+      expiryDate: '',
+      entries: '',
+      durationOfStay: '',
+      issuingAuthority: '',
+      issuingPlace: '',
+      passportNumber: editedFields.passportNumber?.value || '',
+      notes: '',
+      sourceFileName: '',
+    };
+  }
+
+  function updateChineseVisaField<K extends keyof ChineseVisaRecord>(
+    key: K,
+    value: ChineseVisaRecord[K]
+  ) {
+    setEditedChineseVisa((prev) => (prev ? { ...prev, [key]: value } : prev));
+  }
+
   function selectFieldForPreview(field: ResolvedField) {
     setSelectedFieldKey(field.key);
     if (field.source_document) {
@@ -817,6 +892,18 @@ export function ScanDocumentsPage({
             editedCscaScoreReport.sourceFileName
           ) ?? undefined
         : undefined;
+      const normalizedChineseStudyForSave = editedChineseStudyCertificate
+        ? normalizeChineseStudyCertificateRecord(
+            editedChineseStudyCertificate as unknown as Record<string, unknown>,
+            editedChineseStudyCertificate.sourceFileName
+          ) ?? undefined
+        : undefined;
+      const normalizedChineseVisaForSave = editedChineseVisa
+        ? normalizeChineseVisaRecord(
+            editedChineseVisa as unknown as Record<string, unknown>,
+            editedChineseVisa.sourceFileName
+          ) ?? undefined
+        : undefined;
       const validityForSave =
         editedValidityAlerts.length > 0 ? editedValidityAlerts : undefined;
 
@@ -830,6 +917,15 @@ export function ScanDocumentsPage({
               : {}),
             ...(normalizedCscaForSave
               ? { cscaScoreReport: normalizedCscaForSave }
+              : {}),
+            studentInChina:
+              editedStudentInChina ||
+              (normalizedChineseStudyForSave || normalizedChineseVisaForSave ? 'yes' : 'no'),
+            ...(normalizedChineseStudyForSave
+              ? { chineseStudyCertificate: normalizedChineseStudyForSave }
+              : {}),
+            ...(normalizedChineseVisaForSave
+              ? { chineseVisa: normalizedChineseVisaForSave }
               : {}),
             educationHistory: [
               {
@@ -1046,13 +1142,13 @@ export function ScanDocumentsPage({
       >
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#C9A24B]">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#141414]">
               Parallel Multimodal OCR + Field Resolution
             </p>
-            <h1 className="font-serif-display text-2xl font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+            <h1 className="font-serif-display text-2xl font-bold text-[#141414] dark:text-[#FFF0F6]">
               Scan File — Student Document Intake
             </h1>
-            <p className="text-sm text-[#526075] dark:text-[#9CB0C9]">
+            <p className="text-sm text-[#2E1320] dark:text-[#E3AFC6]">
               Drop Passport, Application Form, Parents&apos; NIDs, and Transcripts together. Results and Save Portfolio appear immediately as extraction finishes.
             </p>
           </div>
@@ -1095,8 +1191,8 @@ export function ScanDocumentsPage({
           }}
           className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-12 text-center transition ${
             dragActive
-              ? 'border-[#C9A24B] bg-[#C9A24B]/10'
-              : 'border-[#0B1F3A]/20 bg-white/85 hover:border-[#C9A24B] dark:border-white/20 dark:bg-[#0E223D]/80'
+              ? 'border-[#141414] bg-[#F5EE9D]/80'
+              : 'border-2 border-[#141414] bg-white shadow-[3px_3px_0_#141414] hover:border-[#141414] dark:border-white/20 dark:bg-[#2A1421]/90'
           }`}
         >
           <input
@@ -1110,25 +1206,25 @@ export function ScanDocumentsPage({
               e.target.value = '';
             }}
           />
-          <div className="rounded-2xl bg-[#0B1F3A] p-4 text-[#C9A24B] shadow">
+          <div className="rounded-2xl border-2 border-[#141414] bg-[#EFE94E] p-4 text-[#141414] shadow-[3px_3px_0_#141414]">
             <UploadCloud className="h-8 w-8" />
           </div>
-          <h2 className="font-serif-display mt-4 text-xl font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+          <h2 className="font-serif-display mt-4 text-xl font-semibold text-[#141414] dark:text-[#FFF0F6]">
             Drag &amp; Drop Student File Bundle
           </h2>
-          <p className="mt-1 text-sm text-[#526075] dark:text-[#9CB0C9]">
+          <p className="mt-1 text-sm text-[#2E1320] dark:text-[#E3AFC6]">
             Supports PDF, JPG/JPEG, PNG, DOC, DOCX, and TXT (renamed email file, up to 20 MB per file)
           </p>
-          <span className="mt-4 rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0] px-4 py-1.5 text-xs font-semibold text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-[#D4AF5A]">
+          <span className="mt-4 rounded-lg border border-[#141414]/30 bg-[#F5EE9D] px-4 py-1.5 text-xs font-semibold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-[#EFE94E]">
             Browse Files
           </span>
         </div>
 
         {/* Staged Files List with Document-Type Override */}
         {pendingFiles.length > 0 && (
-          <div className="space-y-3 rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
+          <div className="space-y-3 rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+              <h3 className="text-sm font-semibold text-[#141414] dark:text-[#FFF0F6]">
                 Queued Documents ({pendingFiles.length})
               </h3>
               <button
@@ -1143,32 +1239,32 @@ export function ScanDocumentsPage({
               {pendingFiles.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0]/60 p-3 dark:border-white/10 dark:bg-[#071324]/80"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[#141414]/20 bg-white p-3 dark:border-white/10 dark:bg-[#190C14]/90"
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     {item.isImage && item.previewUrl ? (
                       <img
                         src={item.previewUrl}
                         alt={item.file.name}
-                        className="h-12 w-12 shrink-0 rounded-lg object-cover border border-[#0B1F3A]/10"
+                        className="h-12 w-12 shrink-0 rounded-lg object-cover border border-[#141414]/20"
                       />
                     ) : (
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#0B1F3A] text-[#C9A24B]">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#0B1F3A] text-[#EFE94E]">
                         <FileText className="h-5 w-5" />
                       </div>
                     )}
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-[#0B1F3A] dark:text-[#FAF7F0]">
+                      <p className="truncate text-sm font-medium text-[#141414] dark:text-[#FFF0F6]">
                         {item.file.name}
                       </p>
-                      <p className="font-mono-tabular text-xs text-[#526075] dark:text-[#9CB0C9]">
+                      <p className="font-mono-tabular text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                         {(item.file.size / 1024).toFixed(0)} KB
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <span className="rounded-lg border border-[#C9A24B]/40 bg-[#FAF7F0] px-2.5 py-1 text-xs font-semibold text-[#0B1F3A] dark:border-[#C9A24B]/30 dark:bg-[#0E223D] dark:text-[#D4AF5A]">
+                    <span className="rounded-lg border border-[#141414]/45 bg-[#F5EE9D] px-2.5 py-1 text-xs font-semibold text-[#141414] dark:border-[#FF8EB4]/40 dark:bg-[#2A1421] dark:text-[#EFE94E]">
                       {item.documentType === 'Auto-detect' ? 'AI Auto-detect' : item.documentType}
                     </span>
                     <button
@@ -1177,7 +1273,7 @@ export function ScanDocumentsPage({
                         setPendingFiles((prev) => prev.filter((p) => p.id !== item.id))
                       }
                       aria-label={`Remove ${item.file.name}`}
-                      className="rounded-lg p-1.5 text-[#526075] hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
+                      className="rounded-lg p-1.5 text-[#2E1320] hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -1194,7 +1290,7 @@ export function ScanDocumentsPage({
             <button
               type="button"
               onClick={startParallelScan}
-              className="inline-flex items-center gap-2.5 rounded-xl bg-[#0B1F3A] px-7 py-3.5 text-sm font-semibold text-[#FAF7F0] shadow-lg transition hover:bg-[#16345d] dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+              className="inline-flex items-center gap-2.5 rounded-xl bg-[#0B1F3A] px-7 py-3.5 text-sm font-semibold text-white shadow-lg transition hover:bg-[#16345d] dark:bg-[#FF8EB4] dark:text-[#141414]"
             >
               <Sparkles className="h-4 w-4" />
               Scan {pendingFiles.length} File{pendingFiles.length > 1 ? 's' : ''} in Parallel
@@ -1227,29 +1323,29 @@ export function ScanDocumentsPage({
         className="space-y-5"
       >
         {/* Top Live Extraction Telemetry Banner (No countdown/time limit) */}
-        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#C9A24B]/40 bg-[#0B1F3A] px-5 py-4 text-[#FAF7F0] shadow-md sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-4 rounded-2xl border-2 border-[#141414] bg-white px-5 py-4 text-[#141414] shadow-[4px_4px_0_#141414] sm:flex-row sm:items-center">
           <div className="flex min-w-0 items-center gap-4">
-            <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#C9A24B]/40 bg-[#122C52] text-[#C9A24B]">
+            <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 border-[#141414] bg-[#0B1F3A] text-[#EFE94E]">
               <ScanLine className="h-6 w-6 animate-pulse" />
               <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[#0B1F3A]" />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C9A24B]">
+                <p className="rounded border border-[#141414] bg-[#EFE94E] px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#141414]">
                   Instant Parallel Extraction
                 </p>
-                <span className="font-mono-tabular rounded border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
+                <span className="font-mono-tabular rounded border border-[#141414] bg-white px-2 py-0.5 text-[10px] font-bold text-[#141414]">
                   {doneCount}/{totalCount} Files
                 </span>
-                <span className="font-mono-tabular rounded border border-[#C9A24B]/35 bg-[#C9A24B]/15 px-2 py-0.5 text-[10px] font-semibold text-[#F3D283]">
+                <span className="font-mono-tabular rounded border border-[#141414] bg-[#F5EE9D] px-2 py-0.5 text-[10px] font-bold text-[#141414]">
                   {capturedFieldsCount} Fields Live
                 </span>
               </div>
-              <h2 className="font-serif-display truncate text-lg font-bold sm:text-xl">
+              <h2 className="font-serif-display mt-1 truncate text-lg font-bold sm:text-xl">
                 {activePassMessage}
               </h2>
-              <p className="mt-0.5 text-xs text-slate-300">
-                Elapsed: <span className="font-mono-tabular">{elapsedSec}s</span> · Save Portfolio unlocks immediately once extraction completes
+              <p className="mt-0.5 text-xs font-medium text-[#2E1320]">
+                Elapsed: <span className="font-mono-tabular font-bold">{elapsedSec}s</span> · Save Portfolio unlocks immediately once extraction completes
               </p>
             </div>
           </div>
@@ -1262,28 +1358,28 @@ export function ScanDocumentsPage({
                 stopActiveScanChannels();
                 setStep('upload');
               }}
-              className="rounded-lg border border-white/25 px-3.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/10"
+              className="rounded-lg border border-[#141414] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#141414] transition hover:bg-[#FEF9D7]"
             >
               Cancel
             </button>
-            <Loader2 className="h-6 w-6 animate-spin text-[#C9A24B]" />
+            <Loader2 className="h-6 w-6 animate-spin text-[#141414]" />
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Compact Unique Document Scanner Dock */}
           <div className="lg:col-span-7">
-            <div className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-4 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
-              <div className="mb-3.5 flex items-center justify-between gap-3 border-b border-[#0B1F3A]/10 pb-3 dark:border-white/10">
+            <div className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-4 dark:border-white/10 dark:bg-[#2A1421]">
+              <div className="mb-3.5 flex items-center justify-between gap-3 border-b border-[#141414]/20 pb-3 dark:border-white/10">
                 <div>
-                  <h3 className="text-sm font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <h3 className="text-sm font-bold text-[#141414] dark:text-[#FFF0F6]">
                     Document Intake Matrix ({doneCount}/{totalCount} Ready)
                   </h3>
-                  <p className="text-[11px] text-[#526075] dark:text-[#9CB0C9]">
+                  <p className="text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
                     All files scan simultaneously in one compact console
                   </p>
                 </div>
-                <span className="font-mono-tabular rounded-lg bg-[#0B1F3A] px-2.5 py-1 text-xs font-bold text-[#FAF7F0] dark:bg-[#C9A24B] dark:text-[#0B1F3A]">
+                <span className="font-mono-tabular rounded-lg border border-[#141414] bg-white px-2.5 py-1 text-xs font-bold text-[#141414] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]">
                   {overallPct}%
                 </span>
               </div>
@@ -1295,7 +1391,7 @@ export function ScanDocumentsPage({
                   animate={{ width: `${overallPct}%` }}
                   transition={{ duration: 0.35 }}
                   className={`h-full rounded-full ${
-                    overallPct >= 100 ? 'bg-emerald-500' : 'bg-[#C9A24B]'
+                    overallPct >= 100 ? 'bg-emerald-500' : 'bg-[#EFE94E]'
                   }`}
                 />
               </div>
@@ -1313,11 +1409,11 @@ export function ScanDocumentsPage({
                       className={`group relative overflow-hidden rounded-xl border p-2.5 transition ${
                         done
                           ? 'border-emerald-300/80 bg-emerald-50/45 dark:border-emerald-500/35 dark:bg-emerald-950/20'
-                          : 'border-[#0B1F3A]/10 bg-[#FAF7F0]/60 dark:border-white/10 dark:bg-[#071324]/70'
+                          : 'border-[#141414]/20 bg-white dark:border-white/10 dark:bg-[#190C14]/70'
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
-                        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[#0B1F3A]/10 bg-[#0B1F3A] dark:border-white/15">
+                        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[#141414]/20 bg-[#0B1F3A] dark:border-white/15">
                           {fs.isImage && fs.previewUrl ? (
                             <img
                               src={fs.previewUrl}
@@ -1325,12 +1421,12 @@ export function ScanDocumentsPage({
                               className="h-full w-full object-cover opacity-90"
                             />
                           ) : (
-                            <div className="flex h-full w-full items-center justify-center text-[#C9A24B]">
+                            <div className="flex h-full w-full items-center justify-center text-[#141414]">
                               <FileText className="h-4 w-4" />
                             </div>
                           )}
                           {!done && (
-                            <div className="animate-scan-sweep pointer-events-none absolute inset-x-0 top-0 h-4 bg-gradient-to-b from-transparent via-[#C9A24B]/80 to-transparent" />
+                            <div className="animate-scan-sweep pointer-events-none absolute inset-x-0 top-0 h-4 bg-gradient-to-b from-transparent via-[#EFE94E]/80 to-transparent" />
                           )}
                           {done && (
                             <span className="absolute bottom-0.5 right-0.5 rounded-full bg-emerald-600 p-0.5 text-white shadow">
@@ -1343,7 +1439,7 @@ export function ScanDocumentsPage({
                           <div className="flex items-center justify-between gap-1.5">
                             <p
                               title={fs.fileName}
-                              className="truncate text-xs font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]"
+                              className="truncate text-xs font-semibold text-[#141414] dark:text-[#FFF0F6]"
                             >
                               {fs.fileName}
                             </p>
@@ -1351,13 +1447,13 @@ export function ScanDocumentsPage({
                               className={`font-mono-tabular shrink-0 text-[10px] font-bold ${
                                 done
                                   ? 'text-emerald-700 dark:text-emerald-300'
-                                  : 'text-[#9A7422] dark:text-[#C9A24B]'
+                                  : 'text-[#8F1245] dark:text-[#EFE94E]'
                               }`}
                             >
                               {fs.progress}%
                             </span>
                           </div>
-                          <p className="mt-0.5 truncate text-[10px] font-medium text-[#526075] dark:text-[#9CB0C9]">
+                          <p className="mt-0.5 truncate text-[10px] font-medium text-[#2E1320] dark:text-[#E3AFC6]">
                             {shortStage}
                           </p>
                           <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#0B1F3A]/10 dark:bg-white/10">
@@ -1366,7 +1462,7 @@ export function ScanDocumentsPage({
                               animate={{ width: `${Math.min(100, Math.max(0, fs.progress))}%` }}
                               transition={{ duration: 0.3 }}
                               className={`h-full rounded-full ${
-                                done ? 'bg-emerald-500' : 'bg-[#C9A24B]'
+                                done ? 'bg-emerald-500' : 'bg-[#EFE94E]'
                               }`}
                             />
                           </div>
@@ -1408,13 +1504,13 @@ export function ScanDocumentsPage({
   return (
     <div className="space-y-6">
       {/* Review Top Bar */}
-      <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs md:flex-row md:items-center dark:border-white/10 dark:bg-[#0E223D]">
+      <div className="flex flex-col justify-between gap-4 rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 md:flex-row md:items-center dark:border-white/10 dark:bg-[#2A1421]">
         <div className="flex items-center gap-4">
           {(() => {
             const photoDoc = pickBestStudentPhotoDoc(scanResult?.documents || []);
             if (!photoDoc) return null;
             return (
-              <div className="relative h-16 w-14 shrink-0 overflow-hidden rounded-xl border-2 border-[#C9A24B] bg-[#FAF7F0] shadow-xs dark:bg-[#071324]">
+              <div className="relative h-16 w-14 shrink-0 overflow-hidden rounded-xl border-2 border-[#141414] bg-white shadow-xs dark:bg-[#190C14]">
                 <img
                   src={`${photoDoc.previewUrl}${idToken ? `&token=${encodeURIComponent(idToken)}` : ''}`}
                   alt="Scanned Profile Photo"
@@ -1424,14 +1520,14 @@ export function ScanDocumentsPage({
             );
           })()}
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#C9A24B]">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#141414]">
               <CheckCircle2 className="h-4 w-4" />
               Scan Completed in {((scanResult?.elapsedMs || 0) / 1000).toFixed(1)}s
             </div>
-            <h1 className="font-serif-display mt-1 text-2xl font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+            <h1 className="font-serif-display mt-1 text-2xl font-bold text-[#141414] dark:text-[#FFF0F6]">
               Review Extracted Data
             </h1>
-            <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+            <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
               Click any field to inspect its source document on the right. Resolve any red errors or conflicts before saving.
             </p>
           </div>
@@ -1450,7 +1546,7 @@ export function ScanDocumentsPage({
               void navigator.clipboard?.writeText(text);
               onNotify('Copied clean extracted data to clipboard', 'success');
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#C9A24B]/60 bg-[#FAF7F0] px-3.5 py-2.5 text-sm font-semibold text-[#0B1F3A] hover:bg-[#C9A24B]/20 dark:bg-[#071324] dark:text-[#D4AF5A]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414]/60 bg-[#F5EE9D] px-3.5 py-2.5 text-sm font-semibold text-[#141414] hover:bg-[#EFE94E] dark:bg-[#190C14] dark:text-[#EFE94E]"
           >
             <Copy className="h-4 w-4" />
             Copy Data
@@ -1458,14 +1554,14 @@ export function ScanDocumentsPage({
           <button
             type="button"
             onClick={() => setStep('upload')}
-            className="rounded-lg border border-[#0B1F3A]/15 px-4 py-2.5 text-sm font-medium text-[#0B1F3A] hover:bg-[#FAF7F0] dark:border-white/15 dark:text-white dark:hover:bg-white/10"
+            className="rounded-lg border border-[#141414]/30 px-4 py-2.5 text-sm font-medium text-[#141414] hover:bg-[#F5EE9D] dark:border-white/15 dark:text-white dark:hover:bg-white/10"
           >
             Re-Upload Files
           </button>
           <button
             type="button"
             onClick={() => setShowSaveModal(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#0B1F3A] px-5 py-2.5 text-sm font-semibold text-[#FAF7F0] shadow transition hover:bg-[#16345d] dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+            className="inline-flex items-center gap-2 rounded-lg border-2 border-[#141414] bg-white px-5 py-2.5 text-sm font-semibold text-[#141414] shadow-[2px_2px_0_#141414] transition hover:bg-[#FEF9D7] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]"
           >
             <Save className="h-4 w-4" />
             Save Portfolio
@@ -1475,9 +1571,9 @@ export function ScanDocumentsPage({
 
       {/* Scholaro Lookup Banner */}
       {scanResult?.scholaroInfo && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C9A24B]/40 bg-[#FAF7F0] px-4 py-3 text-xs dark:border-[#C9A24B]/30 dark:bg-[#0E223D]">
-          <div className="flex items-center gap-2 text-[#0B1F3A] dark:text-[#FAF7F0]">
-            <GraduationCap className="h-4 w-4 text-[#C9A24B]" />
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#141414]/45 bg-white px-4 py-3 text-xs dark:border-[#FF8EB4]/40 dark:bg-[#2A1421]">
+          <div className="flex items-center gap-2 text-[#141414] dark:text-[#FFF0F6]">
+            <GraduationCap className="h-4 w-4 text-[#141414]" />
             <span>
               <strong>Scholaro Duration Engine:</strong> {scanResult.scholaroInfo.note}
             </span>
@@ -1486,7 +1582,7 @@ export function ScanDocumentsPage({
             href={scanResult.scholaroInfo.sourceUrl || 'https://www.scholaro.com/'}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-semibold text-[#9A7422] underline dark:text-[#D4AF5A]"
+            className="font-semibold text-[#8F1245] underline dark:text-[#EFE94E]"
           >
             scholaro.com reference
           </a>
@@ -1523,7 +1619,7 @@ export function ScanDocumentsPage({
                       } Need Date Update (< 3 Months Left)`
                     : 'Medical & Non-Criminal Validity Verified (3+ Months Remaining)'}
                 </h2>
-                <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+                <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                   Checked against scan date ({getTodayIsoDate()}). Any Medical Report or Non-Criminal Certificate ending within 3 months must be renewed.
                 </p>
               </div>
@@ -1545,7 +1641,7 @@ export function ScanDocumentsPage({
               return (
                 <div
                   key={`${alert.docKind}-${idx}`}
-                  className={`rounded-xl border bg-white p-3.5 dark:bg-[#071324] ${
+                  className={`rounded-xl border bg-white p-3.5 dark:bg-[#190C14] ${
                     isDanger
                       ? 'border-red-300 dark:border-red-500/40'
                       : isWarn
@@ -1554,7 +1650,7 @@ export function ScanDocumentsPage({
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                    <span className="text-xs font-bold text-[#141414] dark:text-[#FFF0F6]">
                       {alert.docKind === 'medical' ? 'Medical Report' : 'Non-Criminal Certificate'}
                     </span>
                     <span
@@ -1575,7 +1671,7 @@ export function ScanDocumentsPage({
                     </span>
                   </div>
 
-                  <p className="mt-1.5 text-xs font-medium text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <p className="mt-1.5 text-xs font-medium text-[#141414] dark:text-[#FFF0F6]">
                     {alert.summaryText}
                   </p>
 
@@ -1583,7 +1679,7 @@ export function ScanDocumentsPage({
                     <button
                       type="button"
                       onClick={() => setActivePreviewDocName(alert.fileName)}
-                      className="mt-1 text-[11px] font-semibold text-[#9A7422] underline hover:text-[#0B1F3A] dark:text-[#D4AF5A]"
+                      className="mt-1 text-[11px] font-semibold text-[#8F1245] underline hover:text-[#141414] dark:text-[#EFE94E]"
                     >
                       Inspect scan: {alert.fileName}
                     </button>
@@ -1591,7 +1687,7 @@ export function ScanDocumentsPage({
 
                   <div className="mt-2.5 grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                         Exam / Issue Date
                       </label>
                       <input
@@ -1599,11 +1695,11 @@ export function ScanDocumentsPage({
                         value={alert.issueDate}
                         placeholder="YYYY-MM-DD"
                         onChange={(e) => updateValidityDateField(idx, 'issueDate', e.target.value)}
-                        className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#0E223D] dark:text-white"
+                        className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1 text-xs text-[#141414] dark:border-white/15 dark:bg-[#2A1421] dark:text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                         Valid Until / Expiry
                       </label>
                       <input
@@ -1611,7 +1707,7 @@ export function ScanDocumentsPage({
                         value={alert.expiryDate}
                         placeholder="YYYY-MM-DD"
                         onChange={(e) => updateValidityDateField(idx, 'expiryDate', e.target.value)}
-                        className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#0E223D] dark:text-white"
+                        className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1 text-xs text-[#141414] dark:border-white/15 dark:bg-[#2A1421] dark:text-white"
                       />
                     </div>
                   </div>
@@ -1681,12 +1777,12 @@ export function ScanDocumentsPage({
             return (
               <div
                 key={group.id}
-                className="rounded-2xl border border-[#0B1F3A]/10 bg-white p-5 shadow-xs dark:border-white/10 dark:bg-[#0E223D]"
+                className="rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-5 dark:border-white/10 dark:bg-[#2A1421]"
               >
-                <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                   {group.title}
                 </h2>
-                <p className="mb-4 text-xs text-[#526075] dark:text-[#9CB0C9]">
+                <p className="mb-4 text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                   {group.subtitle}
                 </p>
                 <div className="space-y-3">
@@ -1706,15 +1802,15 @@ export function ScanDocumentsPage({
 
           {/* English Proficiency Certificate Extraction Card */}
           {editedEnglishProficiency && (
-            <div className="rounded-2xl border border-[#C9A24B]/45 bg-white p-5 shadow-xs dark:border-[#C9A24B]/35 dark:bg-[#0E223D]">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0B1F3A]/10 pb-3 dark:border-white/10">
+            <div className="rounded-2xl border-2 border-[#141414] bg-white p-5 shadow-xs dark:border-[#FF8EB4]/45 dark:bg-[#2A1421]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#141414]/20 pb-3 dark:border-white/10">
                 <div className="flex items-center gap-2">
-                  <Award className="h-5 w-5 text-[#C9A24B]" />
+                  <Award className="h-5 w-5 text-[#141414]" />
                   <div>
-                    <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                    <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                       English Proficiency Certificate ({editedEnglishProficiency.testType || 'DETECTED'})
                     </h2>
-                    <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+                    <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                       Extracted score breakdown &amp; test date — saved directly to Student Portfolio.
                     </p>
                   </div>
@@ -1725,7 +1821,7 @@ export function ScanDocumentsPage({
                     onClick={() =>
                       setActivePreviewDocName(editedEnglishProficiency.sourceFileName || '')
                     }
-                    className="rounded-md border border-[#C9A24B]/50 bg-[#FAF7F0] px-2.5 py-1 text-[11px] font-semibold text-[#8B6615] hover:bg-[#C9A24B]/20 dark:bg-[#071324] dark:text-[#F3D283]"
+                    className="rounded-md border border-[#141414]/50 bg-[#F5EE9D] px-2.5 py-1 text-[11px] font-semibold text-[#141414] hover:bg-[#EFE94E] dark:bg-[#190C14] dark:text-[#F5EE9D]"
                   >
                     Inspect: {editedEnglishProficiency.sourceFileName}
                   </button>
@@ -1734,7 +1830,7 @@ export function ScanDocumentsPage({
 
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Test Type
                   </label>
                   <select
@@ -1742,7 +1838,7 @@ export function ScanDocumentsPage({
                     onChange={(e) =>
                       updateEnglishField('testType', e.target.value as EnglishTestType)
                     }
-                    className="mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-sm font-semibold text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-sm font-semibold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   >
                     <option value="DUOLINGO">Duolingo English Test</option>
                     <option value="IELTS">IELTS</option>
@@ -1753,7 +1849,7 @@ export function ScanDocumentsPage({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Overall Score
                   </label>
                   <input
@@ -1761,11 +1857,11 @@ export function ScanDocumentsPage({
                     value={editedEnglishProficiency.overallScore}
                     onChange={(e) => updateEnglishField('overallScore', e.target.value)}
                     placeholder="e.g. 125 or 7.0"
-                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-sm font-bold text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-sm font-bold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Test / Issue Date
                   </label>
                   <input
@@ -1773,36 +1869,36 @@ export function ScanDocumentsPage({
                     value={editedEnglishProficiency.testDate}
                     onChange={(e) => updateEnglishField('testDate', e.target.value)}
                     placeholder="YYYY-MM-DD"
-                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-sm text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-sm text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
               </div>
 
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Certificate Name
                   </label>
                   <input
                     type="text"
                     value={editedEnglishProficiency.testName}
                     onChange={(e) => updateEnglishField('testName', e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Certificate / TRF No.
                   </label>
                   <input
                     type="text"
                     value={editedEnglishProficiency.certificateNumber || ''}
                     onChange={(e) => updateEnglishField('certificateNumber', e.target.value)}
-                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Valid Until / CEFR
                   </label>
                   <div className="mt-1 grid grid-cols-2 gap-1.5">
@@ -1811,21 +1907,21 @@ export function ScanDocumentsPage({
                       value={editedEnglishProficiency.expiryDate || ''}
                       onChange={(e) => updateEnglishField('expiryDate', e.target.value)}
                       placeholder="YYYY-MM-DD"
-                      className="font-mono-tabular rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                      className="font-mono-tabular rounded-lg border border-[#141414]/30 bg-white px-2 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                     />
                     <input
                       type="text"
                       value={editedEnglishProficiency.cefrLevel || ''}
                       onChange={(e) => updateEnglishField('cefrLevel', e.target.value)}
                       placeholder="CEFR e.g. C1"
-                      className="font-mono-tabular rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2 py-1.5 text-xs uppercase text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                      className="font-mono-tabular rounded-lg border border-[#141414]/30 bg-white px-2 py-1.5 text-xs uppercase text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="mt-3 border-t border-[#0B1F3A]/10 pt-3 dark:border-white/10">
-                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#9A7422] dark:text-[#D4AF5A]">
+              <div className="mt-3 border-t border-[#141414]/20 pt-3 dark:border-white/10">
+                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#8F1245] dark:text-[#EFE94E]">
                   Separate Section Scores
                 </p>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -1844,7 +1940,7 @@ export function ScanDocumentsPage({
                       ] as const)
                   ).map((sub) => (
                     <div key={sub.key}>
-                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                         {sub.label}
                       </label>
                       <input
@@ -1852,7 +1948,7 @@ export function ScanDocumentsPage({
                         value={editedEnglishProficiency.subscores[sub.key] || ''}
                         onChange={(e) => updateEnglishSubscore(sub.key, e.target.value)}
                         placeholder="—"
-                        className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1 text-sm font-semibold text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                        className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1 text-sm font-semibold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                       />
                     </div>
                   ))}
@@ -1863,18 +1959,18 @@ export function ScanDocumentsPage({
 
           {/* CSCA Score Report Extraction Card (right below English Proficiency Certificate) */}
           {editedCscaScoreReport && (
-            <div className="rounded-2xl border border-[#C9A24B]/45 bg-white p-5 shadow-xs dark:border-[#C9A24B]/35 dark:bg-[#0E223D]">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0B1F3A]/10 pb-3 dark:border-white/10">
+            <div className="rounded-2xl border-2 border-[#141414] bg-white p-5 shadow-xs dark:border-[#FF8EB4]/45 dark:bg-[#2A1421]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#141414]/20 pb-3 dark:border-white/10">
                 <div className="flex items-center gap-2">
-                  <Award className="h-5 w-5 text-[#C9A24B]" />
+                  <Award className="h-5 w-5 text-[#141414]" />
                   <div>
-                    <h2 className="font-serif-display text-lg font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                    <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
                       CSCA Score Report{' '}
                       {editedCscaScoreReport.certificateNumber
                         ? `(${editedCscaScoreReport.certificateNumber})`
                         : ''}
                     </h2>
-                    <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+                    <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                       Extracted CSCA certificate metadata &amp; subject scores — saved directly to Student Portfolio.
                     </p>
                   </div>
@@ -1885,7 +1981,7 @@ export function ScanDocumentsPage({
                     onClick={() =>
                       setActivePreviewDocName(editedCscaScoreReport.sourceFileName || '')
                     }
-                    className="rounded-md border border-[#C9A24B]/50 bg-[#FAF7F0] px-2.5 py-1 text-[11px] font-semibold text-[#8B6615] hover:bg-[#C9A24B]/20 dark:bg-[#071324] dark:text-[#F3D283]"
+                    className="rounded-md border border-[#141414]/50 bg-[#F5EE9D] px-2.5 py-1 text-[11px] font-semibold text-[#141414] hover:bg-[#EFE94E] dark:bg-[#190C14] dark:text-[#F5EE9D]"
                   >
                     Inspect: {editedCscaScoreReport.sourceFileName}
                   </button>
@@ -1894,7 +1990,7 @@ export function ScanDocumentsPage({
 
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Certificate Number
                   </label>
                   <input
@@ -1902,11 +1998,11 @@ export function ScanDocumentsPage({
                     value={editedCscaScoreReport.certificateNumber}
                     onChange={(e) => updateCscaField('certificateNumber', e.target.value)}
                     placeholder="e.g. CSCA100071727"
-                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-sm font-bold text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-sm font-bold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Test Date
                   </label>
                   <input
@@ -1914,11 +2010,11 @@ export function ScanDocumentsPage({
                     value={editedCscaScoreReport.testDate}
                     onChange={(e) => updateCscaField('testDate', e.target.value)}
                     placeholder="YYYY-MM-DD"
-                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-sm text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-sm text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Date of Issue
                   </label>
                   <input
@@ -1926,14 +2022,14 @@ export function ScanDocumentsPage({
                     value={editedCscaScoreReport.issueDate || ''}
                     onChange={(e) => updateCscaField('issueDate', e.target.value)}
                     placeholder="YYYY-MM-DD"
-                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-sm text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-sm text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
               </div>
 
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Test Center Code
                   </label>
                   <input
@@ -1941,11 +2037,11 @@ export function ScanDocumentsPage({
                     value={editedCscaScoreReport.testCenterCode || ''}
                     onChange={(e) => updateCscaField('testCenterCode', e.target.value)}
                     placeholder="e.g. G91001"
-                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Test Format
                   </label>
                   <input
@@ -1953,11 +2049,11 @@ export function ScanDocumentsPage({
                     value={editedCscaScoreReport.testFormat || ''}
                     onChange={(e) => updateCscaField('testFormat', e.target.value)}
                     placeholder="e.g. RHT"
-                    className="mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Verification Code
                   </label>
                   <input
@@ -1965,36 +2061,36 @@ export function ScanDocumentsPage({
                     value={editedCscaScoreReport.verificationCode || ''}
                     onChange={(e) => updateCscaField('verificationCode', e.target.value)}
                     placeholder="e.g. 954852"
-                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Issuing Authority
                   </label>
                   <input
                     type="text"
                     value={editedCscaScoreReport.issuingAuthority || ''}
                     onChange={(e) => updateCscaField('issuingAuthority', e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
               </div>
 
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Student Name (Printed)
                   </label>
                   <input
                     type="text"
                     value={editedCscaScoreReport.fullName || ''}
                     onChange={(e) => updateCscaField('fullName', e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Passport No. / DOB
                   </label>
                   <div className="mt-1 grid grid-cols-2 gap-1.5">
@@ -2003,19 +2099,19 @@ export function ScanDocumentsPage({
                       value={editedCscaScoreReport.passportNumber || ''}
                       onChange={(e) => updateCscaField('passportNumber', e.target.value)}
                       placeholder="Passport No."
-                      className="font-mono-tabular rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2 py-1.5 text-xs uppercase text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                      className="font-mono-tabular rounded-lg border border-[#141414]/30 bg-white px-2 py-1.5 text-xs uppercase text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                     />
                     <input
                       type="text"
                       value={editedCscaScoreReport.dateOfBirth || ''}
                       onChange={(e) => updateCscaField('dateOfBirth', e.target.value)}
                       placeholder="YYYY-MM-DD"
-                      className="font-mono-tabular rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                      className="font-mono-tabular rounded-lg border border-[#141414]/30 bg-white px-2 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                     Gender &amp; Nationality
                   </label>
                   <div className="mt-1 grid grid-cols-2 gap-1.5">
@@ -2024,35 +2120,35 @@ export function ScanDocumentsPage({
                       value={editedCscaScoreReport.gender || ''}
                       onChange={(e) => updateCscaField('gender', e.target.value)}
                       placeholder="Gender"
-                      className="rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                      className="rounded-lg border border-[#141414]/30 bg-white px-2 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                     />
                     <input
                       type="text"
                       value={editedCscaScoreReport.nationality || ''}
                       onChange={(e) => updateCscaField('nationality', e.target.value)}
                       placeholder="Nationality"
-                      className="rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2 py-1.5 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                      className="rounded-lg border border-[#141414]/30 bg-white px-2 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="mt-3 border-t border-[#0B1F3A]/10 pt-3 dark:border-white/10">
+              <div className="mt-3 border-t border-[#141414]/20 pt-3 dark:border-white/10">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#9A7422] dark:text-[#D4AF5A]">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8F1245] dark:text-[#EFE94E]">
                     CSCA Subject Scores
                   </p>
                   <button
                     type="button"
                     onClick={addCscaSubjectRow}
-                    className="inline-flex items-center gap-1 rounded border border-[#C9A24B]/45 px-2 py-0.5 text-[10px] font-semibold text-[#8B6615] hover:bg-[#C9A24B]/15 dark:text-[#F3D283]"
+                    className="inline-flex items-center gap-1 rounded border border-[#141414]/45 px-2 py-0.5 text-[10px] font-semibold text-[#141414] hover:bg-[#F5EE9D] dark:text-[#F5EE9D]"
                   >
                     <Plus className="h-3 w-3" /> Add Subject
                   </button>
                 </div>
                 <div className="space-y-2">
                   {editedCscaScoreReport.subjects.length === 0 ? (
-                    <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+                    <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                       No subject rows detected — click &ldquo;Add Subject&rdquo; to enter scores manually.
                     </p>
                   ) : (
@@ -2063,21 +2159,21 @@ export function ScanDocumentsPage({
                           value={row.subject}
                           onChange={(e) => updateCscaSubjectRow(idx, 'subject', e.target.value)}
                           placeholder="Subject (e.g. Math)"
-                          className="col-span-5 rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1 text-xs font-semibold text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                          className="col-span-5 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                         />
                         <input
                           type="text"
                           value={row.language || ''}
                           onChange={(e) => updateCscaSubjectRow(idx, 'language', e.target.value)}
                           placeholder="Language (e.g. English)"
-                          className="col-span-3 rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1 text-xs text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                          className="col-span-3 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                         />
                         <input
                           type="text"
                           value={row.score}
                           onChange={(e) => updateCscaSubjectRow(idx, 'score', e.target.value)}
                           placeholder="Score (e.g. 82.5/100)"
-                          className="font-mono-tabular col-span-3 rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/50 px-2.5 py-1 text-xs font-bold text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                          className="font-mono-tabular col-span-3 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1 text-xs font-bold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
                         />
                         <button
                           type="button"
@@ -2094,20 +2190,391 @@ export function ScanDocumentsPage({
               </div>
             </div>
           )}
+
+          {/* Student in China Status Card (Always visible so Yes / No checkbox can be verified or toggled) */}
+          <div className="rounded-2xl border-2 border-[#141414] bg-white p-5 shadow-[3px_3px_0_#141414] dark:border-[#FF8EB4]/45 dark:bg-[#2A1421]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <GraduationCap className="h-5 w-5 text-[#141414] dark:text-[#FFF0F6]" />
+                <div>
+                  <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
+                    Student in China Status
+                  </h2>
+                  <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
+                    Automatically marked Yes when a Chinese Study Certificate or Chinese Visa is detected.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 rounded-xl border border-[#141414]/30 bg-white px-3.5 py-2 dark:border-white/15 dark:bg-[#190C14]">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#141414] dark:text-[#FFF0F6]">
+                  Student in China:
+                </span>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-bold text-[#141414] dark:text-white">
+                  <input
+                    type="checkbox"
+                    checked={editedStudentInChina === 'yes'}
+                    onChange={() =>
+                      setEditedStudentInChina((prev) => (prev === 'yes' ? '' : 'yes'))
+                    }
+                    className="h-4 w-4 rounded border-[#141414] accent-[#141414]"
+                  />
+                  <span>Yes</span>
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-bold text-[#141414] dark:text-white">
+                  <input
+                    type="checkbox"
+                    checked={editedStudentInChina === 'no'}
+                    onChange={() =>
+                      setEditedStudentInChina((prev) => (prev === 'no' ? '' : 'no'))
+                    }
+                    className="h-4 w-4 rounded border-[#141414] accent-[#141414]"
+                  />
+                  <span>No</span>
+                </label>
+              </div>
+            </div>
+
+            {(!editedChineseStudyCertificate || !editedChineseVisa) && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {!editedChineseStudyCertificate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditedChineseStudyCertificate(createEmptyScanChineseStudy());
+                      setEditedStudentInChina('yes');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#141414]/45 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#141414] hover:bg-[#F5EE9D] dark:bg-[#190C14] dark:text-[#F5EE9D]"
+                  >
+                    <Plus className="h-3 w-3" /> Add Chinese Study Certificate
+                  </button>
+                )}
+                {!editedChineseVisa && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditedChineseVisa(createEmptyScanChineseVisa());
+                      setEditedStudentInChina('yes');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#141414]/45 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#141414] hover:bg-[#F5EE9D] dark:bg-[#190C14] dark:text-[#F5EE9D]"
+                  >
+                    <Plus className="h-3 w-3" /> Add China Visa
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Chinese Study Certificate Card */}
+          {editedChineseStudyCertificate && (
+            <div className="rounded-2xl border-2 border-[#141414] bg-white p-5 shadow-xs dark:border-[#FF8EB4]/45 dark:bg-[#2A1421]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#141414]/20 pb-3 dark:border-white/10">
+                <div className="flex items-center gap-2">
+                  <GraduationCap className="h-5 w-5 text-[#141414] dark:text-[#FFF0F6]" />
+                  <div>
+                    <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
+                      Chinese Study Certificate (Currently Studying in China)
+                    </h2>
+                    <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
+                      Saved in a separate portfolio section — current Chinese university, major &amp; study duration.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {editedChineseStudyCertificate.sourceFileName && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActivePreviewDocName(editedChineseStudyCertificate.sourceFileName || '')
+                      }
+                      className="rounded-md border border-[#141414]/50 bg-[#F5EE9D] px-2.5 py-1 text-[11px] font-semibold text-[#141414] hover:bg-[#EFE94E] dark:bg-[#190C14] dark:text-[#F5EE9D]"
+                    >
+                      Inspect: {editedChineseStudyCertificate.sourceFileName}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setEditedChineseStudyCertificate(null)}
+                    aria-label="Remove Chinese study certificate"
+                    className="rounded-md border border-red-300 bg-white px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Chinese University Name
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseStudyCertificate.universityName}
+                    onChange={(e) => updateChineseStudyField('universityName', e.target.value)}
+                    placeholder="e.g. BEIHANG UNIVERSITY"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-sm font-bold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Major / Program
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseStudyCertificate.major}
+                    onChange={(e) => updateChineseStudyField('major', e.target.value)}
+                    placeholder="e.g. COMPUTER SCIENCE AND TECHNOLOGY"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-sm font-semibold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Study Duration
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseStudyCertificate.studyDuration}
+                    onChange={(e) => updateChineseStudyField('studyDuration', e.target.value)}
+                    placeholder="e.g. 2023-09-01 TO 2027-06-30"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Degree Level
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseStudyCertificate.degreeLevel || ''}
+                    onChange={(e) => updateChineseStudyField('degreeLevel', e.target.value)}
+                    placeholder="e.g. BACHELOR / CHINESE LANGUAGE"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Student ID / Cert No.
+                  </label>
+                  <div className="mt-1 grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      value={editedChineseStudyCertificate.studentId || ''}
+                      onChange={(e) => updateChineseStudyField('studentId', e.target.value)}
+                      placeholder="Student ID"
+                      className="font-mono-tabular rounded-lg border border-[#141414]/30 bg-white px-2 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={editedChineseStudyCertificate.certificateNumber || ''}
+                      onChange={(e) => updateChineseStudyField('certificateNumber', e.target.value)}
+                      placeholder="Cert No."
+                      className="font-mono-tabular rounded-lg border border-[#141414]/30 bg-white px-2 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Enrollment Date
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseStudyCertificate.enrollmentDate || ''}
+                    onChange={(e) => updateChineseStudyField('enrollmentDate', e.target.value)}
+                    placeholder="YYYY-MM-DD"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Expected Graduation
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseStudyCertificate.expectedGraduationDate || ''}
+                    onChange={(e) =>
+                      updateChineseStudyField('expectedGraduationDate', e.target.value)
+                    }
+                    placeholder="YYYY-MM-DD"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Certificate Issue Date
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseStudyCertificate.issueDate || ''}
+                    onChange={(e) => updateChineseStudyField('issueDate', e.target.value)}
+                    placeholder="YYYY-MM-DD"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* China Visa / Residence Permit Card */}
+          {editedChineseVisa && (
+            <div className="rounded-2xl border-2 border-[#141414] bg-white p-5 shadow-xs dark:border-[#FF8EB4]/45 dark:bg-[#2A1421]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#141414]/20 pb-3 dark:border-white/10">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-5 w-5 text-[#141414] dark:text-[#FFF0F6]" />
+                  <div>
+                    <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
+                      China Visa / Residence Permit{' '}
+                      {editedChineseVisa.visaType ? `(${editedChineseVisa.visaType})` : ''}
+                    </h2>
+                    <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
+                      Saved in a separate Visa section — visa type, number, issue &amp; expiry dates.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {editedChineseVisa.sourceFileName && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActivePreviewDocName(editedChineseVisa.sourceFileName || '')
+                      }
+                      className="rounded-md border border-[#141414]/50 bg-[#F5EE9D] px-2.5 py-1 text-[11px] font-semibold text-[#141414] hover:bg-[#EFE94E] dark:bg-[#190C14] dark:text-[#F5EE9D]"
+                    >
+                      Inspect: {editedChineseVisa.sourceFileName}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setEditedChineseVisa(null)}
+                    aria-label="Remove China visa"
+                    className="rounded-md border border-red-300 bg-white px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Visa Type / Category
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseVisa.visaType}
+                    onChange={(e) => updateChineseVisaField('visaType', e.target.value)}
+                    placeholder="e.g. X1 / X2 / RESIDENCE PERMIT"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-sm font-bold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Visa / Permit Number
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseVisa.visaNumber}
+                    onChange={(e) => updateChineseVisaField('visaNumber', e.target.value)}
+                    placeholder="Visa / Permit No."
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-sm font-bold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Issue Date
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseVisa.issueDate}
+                    onChange={(e) => updateChineseVisaField('issueDate', e.target.value)}
+                    placeholder="YYYY-MM-DD"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Expiry Date
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseVisa.expiryDate}
+                    onChange={(e) => updateChineseVisaField('expiryDate', e.target.value)}
+                    placeholder="YYYY-MM-DD"
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs font-bold text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Entries
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseVisa.entries || ''}
+                    onChange={(e) => updateChineseVisaField('entries', e.target.value)}
+                    placeholder="e.g. 01 / M"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Duration of Stay
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseVisa.durationOfStay || ''}
+                    onChange={(e) => updateChineseVisaField('durationOfStay', e.target.value)}
+                    placeholder="e.g. 180 DAYS"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Place / Authority
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseVisa.issuingPlace || editedChineseVisa.issuingAuthority || ''}
+                    onChange={(e) => updateChineseVisaField('issuingPlace', e.target.value)}
+                    placeholder="e.g. DHAKA / BEIJING"
+                    className="mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
+                    Passport No. on Visa
+                  </label>
+                  <input
+                    type="text"
+                    value={editedChineseVisa.passportNumber || ''}
+                    onChange={(e) => updateChineseVisaField('passportNumber', e.target.value)}
+                    className="font-mono-tabular mt-1 w-full rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs uppercase text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right: Sticky Source Document Preview Side Panel */}
         <div className="lg:col-span-5">
-          <div className="sticky top-20 space-y-4 rounded-2xl border border-[#0B1F3A]/10 bg-white p-4 shadow-xs dark:border-white/10 dark:bg-[#0E223D]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0B1F3A]/10 pb-3 dark:border-white/10">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+          <div className="sticky top-20 space-y-4 rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-4 dark:border-white/10 dark:bg-[#2A1421]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#141414]/20 pb-3 dark:border-white/10">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                 Source Document Preview
               </span>
               <select
                 value={activePreviewDocName}
                 onChange={(e) => setActivePreviewDocName(e.target.value)}
                 aria-label="Select source document preview"
-                className="max-w-[230px] truncate rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0] px-2.5 py-1 text-xs font-medium text-[#0B1F3A] dark:border-white/15 dark:bg-[#071324] dark:text-white"
+                className="max-w-[230px] truncate rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1 text-xs font-medium text-[#141414] dark:border-white/15 dark:bg-[#190C14] dark:text-white"
               >
                 {scanResult?.documents.map((d) => (
                   <option key={d.tempId} value={d.fileName}>
@@ -2118,27 +2585,27 @@ export function ScanDocumentsPage({
             </div>
 
             {activeField && (
-              <div className="rounded-xl border border-[#C9A24B]/40 bg-[#FAF7F0] p-3 text-xs dark:border-[#C9A24B]/30 dark:bg-[#071324]">
+              <div className="rounded-xl border border-[#141414]/45 bg-white p-3 text-xs dark:border-[#FF8EB4]/40 dark:bg-[#190C14]">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <span className="font-semibold text-[#141414] dark:text-[#FFF0F6]">
                     Inspecting: {activeField.numberLabel ? `${activeField.numberLabel}. ` : ''}
                     {activeField.label}
                   </span>
-                  <span className="font-mono-tabular text-[#9A7422] dark:text-[#D4AF5A]">
+                  <span className="font-mono-tabular text-[#8F1245] dark:text-[#EFE94E]">
                     {Math.round(activeField.confidence * 100)}% conf
                   </span>
                 </div>
                 {activeField.contextSnippet && (
-                  <p className="mt-1.5 rounded bg-yellow-100/80 px-2 py-1 font-mono-tabular text-[11px] text-[#0B1F3A] dark:bg-yellow-900/40 dark:text-yellow-100">
+                  <p className="mt-1.5 rounded bg-yellow-100/80 px-2 py-1 font-mono-tabular text-[11px] text-[#141414] dark:bg-yellow-900/40 dark:text-yellow-100">
                     Matched snippet: &ldquo;{activeField.contextSnippet}&rdquo;
                   </p>
                 )}
               </div>
             )}
 
-            <div className="flex min-h-[420px] items-center justify-center overflow-hidden rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0]/70 dark:border-white/10 dark:bg-[#071324]">
+            <div className="flex min-h-[420px] items-center justify-center overflow-hidden rounded-xl border border-[#141414]/20 bg-white dark:border-white/10 dark:bg-[#190C14]">
               {!activePreviewDoc || !previewBlobUrl ? (
-                <div className="p-8 text-center text-xs text-[#526075] dark:text-[#9CB0C9]">
+                <div className="p-8 text-center text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                   Preview loading or unavailable for this file format.
                 </div>
               ) : activePreviewDoc.mimeType.startsWith('image/') ? (
@@ -2154,8 +2621,8 @@ export function ScanDocumentsPage({
                   className="h-[520px] w-full border-0"
                 />
               ) : (
-                <div className="p-8 text-center text-xs text-[#526075] dark:text-[#9CB0C9]">
-                  <FileText className="mx-auto mb-2 h-8 w-8 text-[#C9A24B]" />
+                <div className="p-8 text-center text-xs text-[#2E1320] dark:text-[#E3AFC6]">
+                  <FileText className="mx-auto mb-2 h-8 w-8 text-[#141414]" />
                   {activePreviewDoc.fileName.toLowerCase().endsWith('.txt')
                     ? `Text file (.txt) — email resolved from filename (${activePreviewDoc.fileName}).`
                     : `Word / text document extracted directly on server (${activePreviewDoc.fileName}).`}
@@ -2173,21 +2640,21 @@ export function ScanDocumentsPage({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1F3A]/60 p-4 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#141414]/65 p-4 backdrop-blur-xs"
           >
             <motion.form
               initial={{ scale: 0.96, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.96, opacity: 0 }}
               onSubmit={handleSavePortfolio}
-              className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-[#C9A24B]/40 bg-white p-6 shadow-xl dark:bg-[#0E223D]"
+              className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-6 dark:bg-[#2A1421]"
             >
               <div className="flex items-start justify-between">
                 <div>
-                  <h3 className="font-serif-display text-xl font-bold text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <h3 className="font-serif-display text-xl font-bold text-[#141414] dark:text-[#FFF0F6]">
                     Save Student Portfolio
                   </h3>
-                  <p className="text-xs text-[#526075] dark:text-[#9CB0C9]">
+                  <p className="text-xs text-[#2E1320] dark:text-[#E3AFC6]">
                     Assign target university, major, and portal login or Offline Form Only mode.
                   </p>
                 </div>
@@ -2195,7 +2662,7 @@ export function ScanDocumentsPage({
                   type="button"
                   onClick={() => setShowSaveModal(false)}
                   aria-label="Close modal"
-                  className="rounded-lg p-1 text-[#526075] hover:bg-slate-100 dark:hover:bg-white/10"
+                  className="rounded-lg p-1 text-[#2E1320] hover:bg-slate-100 dark:hover:bg-white/10"
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -2218,13 +2685,13 @@ export function ScanDocumentsPage({
               {/* Which University? */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#141414] dark:text-[#FFF0F6]">
                     Which University?
                   </label>
                   <button
                     type="button"
                     onClick={() => setShowQuickAddUni((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-md bg-[#C9A24B]/15 px-2 py-0.5 text-[11px] font-bold text-[#8B6615] transition hover:bg-[#C9A24B]/30 dark:text-[#F3D283]"
+                    className="inline-flex items-center gap-1 rounded-md border border-[#141414]/35 bg-[#F5EE9D] px-2 py-0.5 text-[11px] font-bold text-[#141414] transition hover:bg-[#EFE94E] dark:bg-[#190C14] dark:text-[#EFE94E]"
                   >
                     <Plus className="h-3 w-3" />
                     <span>{showQuickAddUni ? 'Close' : 'Add New University'}</span>
@@ -2235,7 +2702,7 @@ export function ScanDocumentsPage({
                   value={uniQuery}
                   onChange={(e) => setUniQuery(e.target.value)}
                   placeholder="Filter universities..."
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/60 px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#190C14]"
                 />
                 <select
                   value={selectedUniId}
@@ -2252,7 +2719,7 @@ export function ScanDocumentsPage({
                       setPortalPassword('');
                     }
                   }}
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-sm dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-sm dark:border-white/15 dark:bg-[#190C14]"
                 >
                   <option value="">-- Choose or Type New University Below --</option>
                   {filteredUniversities.map((u) => (
@@ -2267,12 +2734,12 @@ export function ScanDocumentsPage({
                     value={newUniName}
                     onChange={(e) => setNewUniName(e.target.value)}
                     placeholder="Or type new university name (saved automatically)..."
-                    className="w-full rounded-lg border border-[#C9A24B]/50 bg-[#FAF7F0]/60 px-3 py-2 text-sm dark:bg-[#071324]"
+                    className="w-full rounded-lg border border-[#141414]/50 bg-white px-3 py-2 text-sm dark:bg-[#190C14]"
                   />
                 )}
                 {showQuickAddUni && (
-                  <div className="rounded-xl border border-[#C9A24B]/45 bg-[#FAF7F0] p-3 dark:border-[#C9A24B]/30 dark:bg-[#071324]">
-                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#8B6615] dark:text-[#F3D283]">
+                  <div className="rounded-xl border border-[#141414]/45 bg-white p-3 dark:border-[#FF8EB4]/40 dark:bg-[#190C14]">
+                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#141414] dark:text-[#F5EE9D]">
                       Quick Add University to CRM
                     </p>
                     <div className="flex flex-wrap gap-2">
@@ -2281,20 +2748,20 @@ export function ScanDocumentsPage({
                         value={quickUniName}
                         onChange={(e) => setQuickUniName(e.target.value)}
                         placeholder="University name..."
-                        className="min-w-[150px] flex-1 rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-xs text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                        className="min-w-[150px] flex-1 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                       />
                       <input
                         type="text"
                         value={quickUniCountry}
                         onChange={(e) => setQuickUniCountry(e.target.value)}
                         placeholder="Country"
-                        className="w-24 rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-xs text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                        className="w-24 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                       />
                       <button
                         type="button"
                         disabled={savingQuickUni}
                         onClick={() => void handleQuickAddUniversityInModal()}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-bold text-[#FAF7F0] disabled:opacity-50 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#FF8EB4] dark:text-[#141414]"
                       >
                         {savingQuickUni ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -2311,13 +2778,13 @@ export function ScanDocumentsPage({
               {/* Which Major? */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#141414] dark:text-[#FFF0F6]">
                     Which Major?
                   </label>
                   <button
                     type="button"
                     onClick={() => setShowQuickAddMajor((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-md bg-[#C9A24B]/15 px-2 py-0.5 text-[11px] font-bold text-[#8B6615] transition hover:bg-[#C9A24B]/30 dark:text-[#F3D283]"
+                    className="inline-flex items-center gap-1 rounded-md bg-[#F5EE9D] px-2 py-0.5 text-[11px] font-bold text-[#141414] transition hover:bg-[#EFE94E]/30 dark:text-[#F5EE9D]"
                   >
                     <Plus className="h-3 w-3" />
                     <span>{showQuickAddMajor ? 'Close' : 'Add New Major'}</span>
@@ -2328,14 +2795,14 @@ export function ScanDocumentsPage({
                   value={majorQuery}
                   onChange={(e) => setMajorQuery(e.target.value)}
                   placeholder="Filter majors..."
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-[#FAF7F0]/60 px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#190C14]"
                 />
                 <select
                   value={selectedMajorId}
                   onChange={(e) =>
                     setSelectedMajorId(e.target.value ? Number(e.target.value) : '')
                   }
-                  className="w-full rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-2 text-sm dark:border-white/15 dark:bg-[#071324]"
+                  className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-sm dark:border-white/15 dark:bg-[#190C14]"
                 >
                   <option value="">-- Choose or Type New Major Below --</option>
                   {filteredMajors.map((m) => (
@@ -2350,12 +2817,12 @@ export function ScanDocumentsPage({
                     value={newMajorName}
                     onChange={(e) => setNewMajorName(e.target.value)}
                     placeholder="Or type new major name (saved automatically)..."
-                    className="w-full rounded-lg border border-[#C9A24B]/50 bg-[#FAF7F0]/60 px-3 py-2 text-sm dark:bg-[#071324]"
+                    className="w-full rounded-lg border border-[#141414]/50 bg-white px-3 py-2 text-sm dark:bg-[#190C14]"
                   />
                 )}
                 {showQuickAddMajor && (
-                  <div className="rounded-xl border border-[#C9A24B]/45 bg-[#FAF7F0] p-3 dark:border-[#C9A24B]/30 dark:bg-[#071324]">
-                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#8B6615] dark:text-[#F3D283]">
+                  <div className="rounded-xl border border-[#141414]/45 bg-white p-3 dark:border-[#FF8EB4]/40 dark:bg-[#190C14]">
+                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#141414] dark:text-[#F5EE9D]">
                       Quick Add Major to CRM
                     </p>
                     <div className="flex flex-wrap gap-2">
@@ -2364,12 +2831,12 @@ export function ScanDocumentsPage({
                         value={quickMajorName}
                         onChange={(e) => setQuickMajorName(e.target.value)}
                         placeholder="Major name..."
-                        className="min-w-[150px] flex-1 rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-xs text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                        className="min-w-[150px] flex-1 rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                       />
                       <select
                         value={quickMajorDegree}
                         onChange={(e) => setQuickMajorDegree(e.target.value)}
-                        className="rounded-lg border border-[#0B1F3A]/15 bg-white px-2.5 py-1.5 text-xs text-[#0B1F3A] outline-none focus:border-[#C9A24B] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#FAF7F0]"
+                        className="rounded-lg border border-[#141414]/30 bg-white px-2.5 py-1.5 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
                       >
                         <option value="Bachelor">Bachelor</option>
                         <option value="Master">Master</option>
@@ -2380,7 +2847,7 @@ export function ScanDocumentsPage({
                         type="button"
                         disabled={savingQuickMajor}
                         onClick={() => void handleQuickAddMajorInModal()}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-bold text-[#FAF7F0] disabled:opacity-50 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#0B1F3A] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#FF8EB4] dark:text-[#141414]"
                       >
                         {savingQuickMajor ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -2395,27 +2862,27 @@ export function ScanDocumentsPage({
               </div>
 
               {/* Application Mode: Online Portal Login vs Offline Form Only */}
-              <div className="space-y-2.5 rounded-xl border border-[#0B1F3A]/10 bg-[#FAF7F0]/60 p-3.5 dark:border-white/10 dark:bg-[#071324]">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#0B1F3A] dark:text-[#D4AF5A]">
+              <div className="space-y-2.5 rounded-xl border border-[#141414]/20 bg-white p-3.5 dark:border-white/10 dark:bg-[#190C14]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#141414] dark:text-[#EFE94E]">
                   <span className="flex items-center gap-1.5">
-                    <Lock className="h-3.5 w-3.5 text-[#C9A24B]" />
+                    <Lock className="h-3.5 w-3.5 text-[#141414]" />
                     University Application Mode &amp; Portal Login
                   </span>
                   {loadingUniCreds && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9A7422]">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8F1245]">
                       <Loader2 className="h-3 w-3 animate-spin" /> Checking vault...
                     </span>
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[#0B1F3A]/10 bg-white p-1 dark:border-white/10 dark:bg-[#0E223D]">
+                <div className="grid grid-cols-2 gap-1.5 rounded-lg border-2 border-[#141414] shadow-[3px_3px_0_#141414] bg-white p-1 dark:border-white/10 dark:bg-[#2A1421]">
                   <button
                     type="button"
                     onClick={() => setPortalMode('online')}
                     className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
                       portalMode === 'online'
-                        ? 'bg-[#0B1F3A] text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]'
-                        : 'text-[#526075] hover:text-[#0B1F3A] dark:text-[#9CB0C9]'
+                        ? 'bg-[#0B1F3A] text-white dark:bg-[#FF8EB4] dark:text-[#141414]'
+                        : 'text-[#2E1320] hover:text-[#141414] dark:text-[#E3AFC6]'
                     }`}
                   >
                     Online Portal Login
@@ -2425,8 +2892,8 @@ export function ScanDocumentsPage({
                     onClick={() => setPortalMode('offline_only')}
                     className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
                       portalMode === 'offline_only'
-                        ? 'bg-[#0B1F3A] text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]'
-                        : 'text-[#526075] hover:text-[#0B1F3A] dark:text-[#9CB0C9]'
+                        ? 'bg-[#0B1F3A] text-white dark:bg-[#FF8EB4] dark:text-[#141414]'
+                        : 'text-[#2E1320] hover:text-[#141414] dark:text-[#E3AFC6]'
                     }`}
                   >
                     Offline Form Only (No Portal)
@@ -2434,7 +2901,7 @@ export function ScanDocumentsPage({
                 </div>
 
                 {portalMode === 'offline_only' ? (
-                  <div className="rounded-lg border border-[#C9A24B]/35 bg-[#C9A24B]/10 px-3 py-2 text-[11px] leading-relaxed text-[#0B1F3A] dark:text-[#F3D283]">
+                  <div className="rounded-lg border border-[#141414]/40 bg-[#F5EE9D]/80 px-3 py-2 text-[11px] leading-relaxed text-[#141414] dark:text-[#F5EE9D]">
                     No online login portal required right now — this student will be saved for{' '}
                     <strong>Offline Form</strong> submission. You can add or update portal login details anytime later from the Student Profile.
                   </div>
@@ -2463,7 +2930,7 @@ export function ScanDocumentsPage({
 
                     {uniExtraAccounts.length > 0 && primaryUniCreds && (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#526075] dark:text-[#9CB0C9]">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#2E1320] dark:text-[#E3AFC6]">
                           Excel Logins:
                         </span>
                         <button
@@ -2476,8 +2943,8 @@ export function ScanDocumentsPage({
                           }}
                           className={`rounded px-2 py-0.5 text-[10px] font-semibold transition ${
                             activeAccountIdx === 0
-                              ? 'bg-[#0B1F3A] text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]'
-                              : 'bg-white text-[#0B1F3A] border border-[#0B1F3A]/15 dark:bg-[#0E223D] dark:text-white'
+                              ? 'bg-[#0B1F3A] text-white dark:bg-[#FF8EB4] dark:text-[#141414]'
+                              : 'bg-white text-[#141414] border border-[#141414]/30 dark:bg-[#2A1421] dark:text-white'
                           }`}
                         >
                           Primary
@@ -2494,8 +2961,8 @@ export function ScanDocumentsPage({
                             }}
                             className={`rounded px-2 py-0.5 text-[10px] font-semibold transition ${
                               activeAccountIdx === idx + 1
-                                ? 'bg-[#0B1F3A] text-white dark:bg-[#C9A24B] dark:text-[#0B1F3A]'
-                                : 'bg-white text-[#0B1F3A] border border-[#0B1F3A]/15 dark:bg-[#0E223D] dark:text-white'
+                                ? 'bg-[#0B1F3A] text-white dark:bg-[#FF8EB4] dark:text-[#141414]'
+                                : 'bg-white text-[#141414] border border-[#141414]/30 dark:bg-[#2A1421] dark:text-white'
                             }`}
                           >
                             {acc.label || `Account #${idx + 2}`}
@@ -2509,7 +2976,7 @@ export function ScanDocumentsPage({
                       value={portalUrl}
                       onChange={(e) => setPortalUrl(e.target.value)}
                       placeholder="Portal URL (e.g. https://apply.university.edu.cn/)"
-                      className="w-full rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                      className="w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#2A1421]"
                     />
                     <div className="grid grid-cols-2 gap-2">
                       <input
@@ -2517,7 +2984,7 @@ export function ScanDocumentsPage({
                         value={portalUsername}
                         onChange={(e) => setPortalUsername(e.target.value)}
                         placeholder="Portal Username"
-                        className="rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                        className="rounded-lg border border-[#141414]/30 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#2A1421]"
                       />
                       <div className="relative">
                         <input
@@ -2525,13 +2992,13 @@ export function ScanDocumentsPage({
                           value={portalPassword}
                           onChange={(e) => setPortalPassword(e.target.value)}
                           placeholder="Portal Password"
-                          className="w-full rounded-lg border border-[#0B1F3A]/15 bg-white py-1.5 pl-3 pr-8 text-xs dark:border-white/15 dark:bg-[#0E223D]"
+                          className="w-full rounded-lg border border-[#141414]/30 bg-white py-1.5 pl-3 pr-8 text-xs dark:border-white/15 dark:bg-[#2A1421]"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPortalPassword((v) => !v)}
                           aria-label={showPortalPassword ? 'Hide password' : 'Show password'}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#526075] hover:text-[#0B1F3A] dark:text-[#9CB0C9]"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#2E1320] hover:text-[#141414] dark:text-[#E3AFC6]"
                         >
                           {showPortalPassword ? (
                             <EyeOff className="h-3.5 w-3.5" />
@@ -2549,14 +3016,14 @@ export function ScanDocumentsPage({
                 <button
                   type="button"
                   onClick={() => setShowSaveModal(false)}
-                  className="rounded-lg border border-[#0B1F3A]/15 px-4 py-2 text-sm dark:border-white/15"
+                  className="rounded-lg border border-[#141414]/30 px-4 py-2 text-sm dark:border-white/15"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#0B1F3A] px-5 py-2 text-sm font-semibold text-white disabled:opacity-60 dark:bg-[#C9A24B] dark:text-[#0B1F3A]"
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#0B1F3A] px-5 py-2 text-sm font-semibold text-white disabled:opacity-60 dark:bg-[#FF8EB4] dark:text-[#141414]"
                 >
                   {saving ? 'Saving...' : 'Save Student Portfolio'}
                 </button>
@@ -2589,8 +3056,8 @@ function FieldReviewRow({
     : isLow || field.identityCriticalFallback || field.durationCalculatedVerify
     ? 'border-amber-400 bg-amber-50/40 dark:border-amber-500/40 dark:bg-amber-950/20'
     : isSelected
-    ? 'border-[#C9A24B] bg-[#FAF7F0]/70 dark:bg-[#071324]'
-    : 'border-[#0B1F3A]/10 bg-white dark:border-white/10 dark:bg-[#071324]/50';
+    ? 'border-[#141414] bg-white dark:bg-[#190C14]'
+    : 'border-[#0B1F3A]/10 bg-white dark:border-white/10 dark:bg-[#190C14]/50';
 
   return (
     <div
@@ -2598,7 +3065,7 @@ function FieldReviewRow({
       className={`cursor-pointer rounded-xl border p-3 transition ${borderClass}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="text-xs font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+        <label className="text-xs font-semibold text-[#141414] dark:text-[#FFF0F6]">
           {field.numberLabel ? `${field.numberLabel}. ` : ''}
           {field.label}
         </label>
@@ -2625,7 +3092,7 @@ function FieldReviewRow({
           )}
 
           {field.parentSourceTag && (
-            <span className="rounded bg-[#0B1F3A]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0B1F3A] dark:bg-white/10 dark:text-[#CBD5E1]">
+            <span className="rounded bg-[#0B1F3A]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#141414] dark:bg-white/10 dark:text-[#CBD5E1]">
               source: {field.parentSourceTag}
             </span>
           )}
@@ -2660,12 +3127,12 @@ function FieldReviewRow({
                   e.stopPropagation();
                   onChange(cand.value);
                 }}
-                className="rounded-lg border border-red-300 bg-white px-2.5 py-1 text-left text-xs shadow-2xs hover:border-[#C9A24B] dark:border-red-500/40 dark:bg-[#0E223D]"
+                className="rounded-lg border border-red-300 bg-white px-2.5 py-1 text-left text-xs shadow-2xs hover:border-[#141414] dark:border-red-500/40 dark:bg-[#2A1421]"
               >
-                <span className="font-mono-tabular font-semibold text-[#0B1F3A] dark:text-white">
+                <span className="font-mono-tabular font-semibold text-[#141414] dark:text-white">
                   {cand.value}
                 </span>
-                <span className="ml-1.5 text-[10px] text-[#526075] dark:text-[#9CB0C9]">
+                <span className="ml-1.5 text-[10px] text-[#2E1320] dark:text-[#E3AFC6]">
                   ({cand.source_document} • {Math.round(cand.confidence * 100)}%)
                 </span>
               </button>
@@ -2681,7 +3148,7 @@ function FieldReviewRow({
         placeholder={
           field.reason || 'Enter value manually...'
         }
-        className="font-mono-tabular mt-2 w-full rounded-lg border border-[#0B1F3A]/15 bg-white px-3 py-1.5 text-sm text-[#0B1F3A] dark:border-white/15 dark:bg-[#0E223D] dark:text-white"
+        className="font-mono-tabular mt-2 w-full rounded-lg border border-[#141414]/30 bg-white px-3 py-1.5 text-sm text-[#141414] dark:border-white/15 dark:bg-[#2A1421] dark:text-white"
       />
 
       {field.reason && (
@@ -2761,15 +3228,15 @@ function NotepadExtractionBox({
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border border-[#0B1F3A]/15 bg-white shadow-xs dark:border-white/15 dark:bg-[#0E223D]">
+    <div className="overflow-hidden rounded-xl border-2 border-[#141414] bg-white shadow-xs dark:border-white/15 dark:bg-[#2A1421]">
       {/* Notepad Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0B1F3A]/10 bg-[#FAF7F0] px-4 py-3 dark:border-white/10 dark:bg-[#071324]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#141414]/20 bg-white px-4 py-3 dark:border-white/10 dark:bg-[#190C14]">
         <div className="flex items-center gap-2">
-          <ScanLine className="h-4 w-4 text-[#C9A24B]" />
-          <span className="text-sm font-semibold text-[#0B1F3A] dark:text-[#FAF7F0]">
+          <ScanLine className="h-4 w-4 text-[#141414]" />
+          <span className="text-sm font-semibold text-[#141414] dark:text-[#FFF0F6]">
             Notepad Output (1–16)
           </span>
-          <span className="font-mono-tabular rounded-md bg-[#0B1F3A]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0B1F3A] dark:bg-white/10 dark:text-[#D4AF5A]">
+          <span className="font-mono-tabular rounded-md bg-[#0B1F3A]/10 px-2 py-0.5 text-[11px] font-semibold text-[#141414] dark:bg-white/10 dark:text-[#EFE94E]">
             {foundCount}/16
           </span>
         </div>
@@ -2777,7 +3244,7 @@ function NotepadExtractionBox({
           <button
             type="button"
             onClick={() => onCopy(buildPlainNotepadText(false))}
-            className="inline-flex items-center gap-1 rounded-md border border-[#C9A24B]/50 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0B1F3A] transition hover:bg-[#C9A24B]/15 dark:bg-[#0E223D] dark:text-[#D4AF5A]"
+            className="inline-flex items-center gap-1 rounded-md border border-[#141414]/50 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#141414] transition hover:bg-[#F5EE9D] dark:bg-[#2A1421] dark:text-[#EFE94E]"
           >
             <Copy className="h-3 w-3" />
             Copy Data
@@ -2785,7 +3252,7 @@ function NotepadExtractionBox({
           <button
             type="button"
             onClick={() => onCopy(buildPlainNotepadText(true))}
-            className="inline-flex items-center gap-1 rounded-md border border-[#0B1F3A]/15 bg-white px-2.5 py-1 text-[11px] font-medium text-[#526075] transition hover:border-[#C9A24B] hover:text-[#0B1F3A] dark:border-white/15 dark:bg-[#0E223D] dark:text-[#9CB0C9]"
+            className="inline-flex items-center gap-1 rounded-md border border-[#141414]/30 bg-white px-2.5 py-1 text-[11px] font-medium text-[#2E1320] transition hover:border-[#141414] hover:text-[#141414] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#E3AFC6]"
           >
             Copy w/ Ref
           </button>
@@ -2793,13 +3260,13 @@ function NotepadExtractionBox({
       </div>
 
       {/* Column Labels */}
-      <div className="flex items-center justify-between border-b border-[#0B1F3A]/10 bg-[#FAF7F0]/50 px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#526075] dark:border-white/10 dark:bg-[#071324]/60 dark:text-[#9CB0C9]">
+      <div className="flex items-center justify-between border-b border-[#141414]/20 bg-white px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#2E1320] dark:border-white/10 dark:bg-[#190C14]/60 dark:text-[#E3AFC6]">
         <span>Extracted Info (Notepad Format)</span>
         <span>Source Doc Reference</span>
       </div>
 
       {/* 1-16 Notepad Sheet */}
-      <div className="divide-y divide-[#0B1F3A]/6 bg-[#FFFEFA] font-mono-tabular text-[12.5px] dark:divide-white/5 dark:bg-[#071324]">
+      <div className="divide-y divide-[#0B1F3A]/6 bg-[#FFFEFA] font-mono-tabular text-[12.5px] dark:divide-white/5 dark:bg-[#190C14]">
         {NOTEPAD_SPEC_16.map((spec) => {
           const entry = entriesByKey[spec.key];
           const val = entry?.value?.trim() || '';
@@ -2813,15 +3280,15 @@ function NotepadExtractionBox({
               onClick={onSelectKey ? () => onSelectKey(spec.key) : undefined}
               title={`${spec.num}. ${spec.label}`}
               className={`flex items-start justify-between gap-3 px-4 py-2 transition ${
-                onSelectKey ? 'cursor-pointer hover:bg-[#C9A24B]/10' : ''
-              } ${isSelected ? 'bg-[#C9A24B]/15' : ''}`}
+                onSelectKey ? 'cursor-pointer hover:bg-[#F5EE9D]/80' : ''
+              } ${isSelected ? 'bg-[#F5EE9D]' : ''}`}
             >
               <div className="min-w-0 flex-1 break-words leading-snug">
-                <span className="mr-1.5 font-bold text-[#9A7422] dark:text-[#D4AF5A]">
+                <span className="mr-1.5 font-bold text-[#8F1245] dark:text-[#EFE94E]">
                   {spec.num}.
                 </span>
                 {val ? (
-                  <span className="select-all font-medium text-[#0B1F3A] dark:text-[#FAF7F0]">
+                  <span className="select-all font-medium text-[#141414] dark:text-[#FFF0F6]">
                     {val}
                   </span>
                 ) : isError ? (
@@ -2829,7 +3296,7 @@ function NotepadExtractionBox({
                     {entry?.status === 'CONFLICT' ? 'CONFLICT — SELECT BELOW' : 'ERROR / MISSING'}
                   </span>
                 ) : (
-                  <span className="font-sans text-[11px] italic text-[#526075]/60 dark:text-[#9CB0C9]/50">
+                  <span className="font-sans text-[11px] italic text-[#2E1320]/60 dark:text-[#E3AFC6]/50">
                     Scanning {spec.label}...
                   </span>
                 )}
@@ -2842,7 +3309,7 @@ function NotepadExtractionBox({
                     className={`inline-flex max-w-[190px] items-center gap-1 truncate rounded px-2 py-0.5 text-[11px] font-medium ${
                       entry?.isFallback
                         ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200'
-                        : 'bg-[#0B1F3A]/8 text-[#0B1F3A] dark:bg-white/10 dark:text-[#D4AF5A]'
+                        : 'bg-[#0B1F3A]/8 text-[#141414] dark:bg-white/10 dark:text-[#EFE94E]'
                     }`}
                     title={`Taken from: ${src}`}
                   >
@@ -2850,7 +3317,7 @@ function NotepadExtractionBox({
                     {src}
                   </span>
                 ) : (
-                  <span className="text-[11px] text-[#526075]/45 dark:text-[#9CB0C9]/35">
+                  <span className="text-[11px] text-[#2E1320]/45 dark:text-[#E3AFC6]/35">
                     —
                   </span>
                 )}
@@ -2861,17 +3328,17 @@ function NotepadExtractionBox({
 
         {/* Junior High Duration row (automatically matched via Scholaro when Senior High) */}
         {cleanJuniorDur && (
-          <div className="flex items-start justify-between gap-3 bg-[#FAF7F0]/40 px-4 py-2 dark:bg-[#0B1F3A]/20">
+          <div className="flex items-start justify-between gap-3 bg-white px-4 py-2 dark:bg-[#200E18]/20">
             <div className="min-w-0 flex-1 break-words leading-snug">
-              <span className="mr-1.5 font-sans text-[11px] font-semibold text-[#9A7422] dark:text-[#D4AF5A]">
+              <span className="mr-1.5 font-sans text-[11px] font-semibold text-[#8F1245] dark:text-[#EFE94E]">
                 Junior High:
               </span>
-              <span className="select-all font-medium text-[#0B1F3A] dark:text-[#FAF7F0]">
+              <span className="select-all font-medium text-[#141414] dark:text-[#FFF0F6]">
                 {cleanJuniorDur}
               </span>
             </div>
             <div className="shrink-0 pt-0.5 text-right font-sans">
-              <span className="inline-flex items-center rounded bg-[#C9A24B]/20 px-2 py-0.5 text-[11px] font-medium text-[#8B6615] dark:text-[#F3D283]">
+              <span className="inline-flex items-center rounded bg-[#EFE94E] px-2 py-0.5 text-[11px] font-medium text-[#141414] dark:text-[#F5EE9D]">
                 Scholaro Matched
               </span>
             </div>
@@ -2880,8 +3347,8 @@ function NotepadExtractionBox({
 
         {/* Optional Parent DOB & NID/Passport Numbers if present */}
         {parentExtras.length > 0 && (
-          <div className="border-t border-[#C9A24B]/25 bg-[#FAF7F0]/60 px-4 py-2 dark:bg-[#0B1F3A]/30">
-            <p className="mb-1 font-sans text-[10px] font-semibold uppercase tracking-wider text-[#9A7422] dark:text-[#D4AF5A]">
+          <div className="border-t border-[#141414]/25 bg-white px-4 py-2 dark:bg-[#200E18]/30">
+            <p className="mb-1 font-sans text-[10px] font-semibold uppercase tracking-wider text-[#8F1245] dark:text-[#EFE94E]">
               Parent NID / Passport Details
             </p>
             <div className="space-y-1">
@@ -2895,14 +3362,14 @@ function NotepadExtractionBox({
                       onSelectKey ? 'cursor-pointer hover:underline' : ''
                     }`}
                   >
-                    <span className="min-w-0 truncate text-[#0B1F3A] dark:text-[#FAF7F0]">
-                      <span className="font-semibold text-[#526075] dark:text-[#9CB0C9]">
+                    <span className="min-w-0 truncate text-[#141414] dark:text-[#FFF0F6]">
+                      <span className="font-semibold text-[#2E1320] dark:text-[#E3AFC6]">
                         {p.label}:{' '}
                       </span>
                       <span className="select-all font-medium">{entry.value}</span>
                     </span>
                     {entry.source && (
-                      <span className="shrink-0 rounded bg-[#0B1F3A]/8 px-2 py-0.5 font-sans text-[10.5px] font-medium text-[#0B1F3A] dark:bg-white/10 dark:text-[#D4AF5A]">
+                      <span className="shrink-0 rounded bg-[#0B1F3A]/8 px-2 py-0.5 font-sans text-[10.5px] font-medium text-[#141414] dark:bg-white/10 dark:text-[#EFE94E]">
                         Ref: {entry.source}
                       </span>
                     )}
