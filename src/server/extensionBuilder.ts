@@ -1,6 +1,6 @@
 import zlib from 'node:zlib';
 
-const EXTENSION_VERSION = '1.4.0';
+const EXTENSION_VERSION = '1.5.0';
 
 const MANIFEST_JSON = JSON.stringify(
   {
@@ -474,6 +474,7 @@ function buildPopupJs(defaultOrigin: string, defaultToken: string): string {
 
     isApplying = true;
     playBtn.disabled = true;
+    chrome.storage.local.set({ crmAutofillPaused: false });
     renderProgress(1, 2, 'Loading portfolio...', '1 / 6');
 
     const profRes = await fetchStudentProfile(activeConn, student.id);
@@ -542,6 +543,7 @@ function buildPopupJs(defaultOrigin: string, defaultToken: string): string {
   stopBtn.addEventListener('click', () => {
     isApplying = false;
     playBtn.disabled = false;
+    chrome.storage.local.set({ crmAutofillPaused: true });
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const tab = tabs && tabs[0];
       if (tab && tab.id) {
@@ -887,7 +889,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message?.type === 'CRM_AI_MAP_FIELDS') {
-    const { apiOrigin, token, studentId, pageTitle, pageUrl, fields } = message;
+    const { apiOrigin, token, studentId, pageTitle, pageUrl, pageIntent, fields } = message;
     (async () => {
       try {
         const res = await fetchCrmApi(apiOrigin, '/api/extension/map-fields', {
@@ -896,7 +898,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             Authorization: 'Bearer ' + token,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ studentId, pageTitle, pageUrl, fields }),
+          body: JSON.stringify({ studentId, pageTitle, pageUrl, pageIntent, fields }),
         });
         if (!res.ok) {
           sendResponse({
@@ -908,6 +910,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sendResponse({
           ok: true,
           mappings: res.data && Array.isArray(res.data.mappings) ? res.data.mappings : [],
+          skippedLowConfidenceKeys:
+            res.data && Array.isArray(res.data.skippedLowConfidenceKeys)
+              ? res.data.skippedLowConfidenceKeys
+              : [],
+          fromCacheCount: (res.data && Number(res.data.fromCacheCount)) || 0,
         });
       } catch (err) {
         sendResponse({ ok: false, error: err && err.message ? err.message : 'Network error' });
@@ -1024,6 +1031,7 @@ const CONTENT_JS = `
     }
     if (msg.type === 'CRM_STOP_AUTOFILL') {
       abortAutoFill = true;
+      updateBadgeStatus('Stopped', false);
       sendResponse && sendResponse({ ok: true });
       return;
     }
@@ -1100,6 +1108,36 @@ const CONTENT_JS = `
     }
   });
 
+  function markControlFilled(el) {
+    try {
+      if (el && el.style) {
+        el.style.outline = '2px solid #16a34a';
+        el.style.outlineOffset = '1px';
+      }
+      if (el && el.dataset) {
+        el.dataset.crmFilled = '1';
+      }
+    } catch {}
+  }
+
+  function markControlUncertain(el) {
+    try {
+      if (el && el.style) {
+        el.style.outline = '2px dashed #d97706';
+        el.style.outlineOffset = '1px';
+      }
+    } catch {}
+  }
+
+  function updateBadgeStatus(statusText, busy) {
+    try {
+      const lbl = document.getElementById('crm-autofill-status-lbl');
+      if (lbl) lbl.textContent = statusText;
+      const startBtn = document.getElementById('crm-autofill-start-btn');
+      if (startBtn) startBtn.disabled = Boolean(busy);
+    } catch {}
+  }
+
   function setNativeInputValue(el, value) {
     if (!el || value == null) return false;
     const strVal = String(value);
@@ -1127,6 +1165,7 @@ const CONTENT_JS = `
     el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }));
     el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
     el.dispatchEvent(new Event('blur', { bubbles: true }));
+    markControlFilled(el);
     return true;
   }
 
@@ -1138,11 +1177,89 @@ const CONTENT_JS = `
     return rect.width > 0 && rect.height > 0;
   }
 
+  function cleanLabelText(raw) {
+    return String(raw || '')
+      .replace(/\\s+/g, ' ')
+      .replace(/^[\\s*＊]+/, '')
+      .replace(/[\\s:：]+$/, '')
+      .trim();
+  }
+
+  function getCleanFieldLabel(el) {
+    if (!el) return '';
+    let baseLabel = '';
+    if (el.id) {
+      try {
+        const lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+        if (lbl && cleanLabelText(lbl.textContent)) baseLabel = cleanLabelText(lbl.textContent);
+      } catch {}
+    }
+    if (!baseLabel) {
+      const td = el.closest ? el.closest('td') : null;
+      if (td && td.previousElementSibling && cleanLabelText(td.previousElementSibling.textContent)) {
+        baseLabel = cleanLabelText(td.previousElementSibling.textContent);
+      }
+      if (td && !baseLabel) {
+        const tr = td.closest ? td.closest('tr') : null;
+        const th = tr && tr.querySelector ? tr.querySelector('th') : null;
+        if (th && cleanLabelText(th.textContent)) baseLabel = cleanLabelText(th.textContent);
+      }
+      if (td && baseLabel) {
+        const siblingsInTd = Array.from(
+          td.querySelectorAll('input:not([type="hidden"]), select, textarea')
+        ).filter(isVisible);
+        if (siblingsInTd.length > 1) {
+          const suffix = cleanLabelText(el.placeholder || el.getAttribute('aria-label') || el.name || '');
+          if (suffix && !baseLabel.toLowerCase().includes(suffix.toLowerCase())) {
+            return baseLabel + ' — ' + suffix;
+          }
+          const idx = siblingsInTd.indexOf(el);
+          if (idx >= 0) return baseLabel + (idx === 0 ? ' — From' : ' — To');
+        }
+      }
+    }
+    if (!baseLabel) {
+      const formItem = el.closest ? el.closest('.el-form-item, .ant-form-item, .form-group, tr') : null;
+      if (formItem) {
+        const lblNode = formItem.querySelector('label, th, .el-form-item__label, .ant-form-item-label');
+        if (lblNode && cleanLabelText(lblNode.textContent)) {
+          baseLabel = cleanLabelText(lblNode.textContent);
+        }
+      }
+    }
+    if (!baseLabel) {
+      const wrap = el.closest ? el.closest('label') : null;
+      if (wrap && cleanLabelText(wrap.textContent)) baseLabel = cleanLabelText(wrap.textContent);
+    }
+    if (baseLabel) return baseLabel;
+    return cleanLabelText(el.getAttribute('aria-label') || el.placeholder || el.name || el.id || '');
+  }
+
+  function getNearestSectionHeading(el) {
+    try {
+      let cur = el.closest ? el.closest('table, fieldset, section, form, .card, .panel') : el.parentElement;
+      for (let d = 0; d < 4 && cur; d++) {
+        const prev = cur.previousElementSibling;
+        if (prev && cleanLabelText(prev.textContent) && cleanLabelText(prev.textContent).length <= 80) {
+          return cleanLabelText(prev.textContent);
+        }
+        const h = cur.querySelector ? cur.querySelector('h1, h2, h3, h4, legend, .card-header, .section-title, th[colspan]') : null;
+        if (h && !h.contains(el) && cleanLabelText(h.textContent) && cleanLabelText(h.textContent).length <= 80) {
+          return cleanLabelText(h.textContent);
+        }
+        cur = cur.parentElement;
+      }
+    } catch {}
+    return '';
+  }
+
   function getOwnHintText(el) {
     const labelEl = el.id ? document.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null;
     const wrappingLabel = el.closest('label');
     const prevText = el.previousElementSibling ? el.previousElementSibling.textContent || '' : '';
+    const cleanLbl = getCleanFieldLabel(el);
     return (
+      cleanLbl + ' ' +
       (el.name || '') + ' ' +
       (el.id || '') + ' ' +
       (el.placeholder || '') + ' ' +
@@ -1176,27 +1293,50 @@ const CONTENT_JS = `
     return (getOwnHintText(el) + ' ' + best).toLowerCase();
   }
 
-  function getCleanFieldLabel(el) {
-    if (el.id) {
-      const lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-      if (lbl && (lbl.textContent || '').trim()) return (lbl.textContent || '').replace(/\\s+/g, ' ').trim();
-    }
-    const formItem = el.closest ? el.closest('.el-form-item, .ant-form-item, .form-group, td, tr') : null;
-    if (formItem) {
-      const lblNode = formItem.querySelector('label, th, .el-form-item__label, .ant-form-item-label');
-      if (lblNode && (lblNode.textContent || '').trim()) {
-        return (lblNode.textContent || '').replace(/\\s+/g, ' ').trim();
-      }
-      if (formItem.tagName === 'TD' && formItem.previousElementSibling && (formItem.previousElementSibling.textContent || '').trim()) {
-        return (formItem.previousElementSibling.textContent || '').replace(/\\s+/g, ' ').trim();
-      }
-    }
-    return String(el.getAttribute('aria-label') || el.placeholder || el.name || el.id || '').replace(/\\s+/g, ' ').trim();
-  }
-
   function isCaptchaLike(el) {
     const hint = getFieldContainerHint(el);
     return /verify|verification|captcha|vcode|checkcode|yzm|验证码|校验码|图形码/.test(hint);
+  }
+
+  function classifyPortalPage() {
+    const titleTxt = ((document.title || '') + ' ' +
+      Array.from(document.querySelectorAll('h1, h2, h3, .page-title, .panel-title'))
+        .slice(0, 6)
+        .map((n) => n.textContent || '')
+        .join(' ')
+    ).toLowerCase();
+
+    const visibleInputs = Array.from(
+      document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="file"]):not([type="image"]), select, textarea')
+    ).filter(isVisible);
+    const pwdInputs = visibleInputs.filter((el) => (el.type || '').toLowerCase() === 'password');
+    const labelsJoined = visibleInputs.slice(0, 20).map((el) => getCleanFieldLabel(el).toLowerCase()).join(' | ');
+
+    if (
+      /add\\s*students?|create\\s*student|new\\s*student|添加学生|新增学生|注册账号/.test(titleTxt) ||
+      (pwdInputs.length > 0 && /surname|family\\s*name|passport|country\\s*of\\s*citizenship/.test(labelsJoined))
+    ) {
+      return 'CREATE_STUDENT_ACCOUNT_PAGE';
+    }
+
+    if (
+      pwdInputs.length === 0 &&
+      visibleInputs.length <= 4 &&
+      (/student\\s*list|application\\s*list|学生列表|申请列表/.test(titleTxt) ||
+        (visibleInputs.some((el) => /search|keyword|query|搜索/.test(getOwnHintText(el))) &&
+          Boolean(document.querySelector('table'))))
+    ) {
+      return 'SEARCH_OR_LIST_PAGE';
+    }
+
+    if (
+      pwdInputs.length > 0 &&
+      !/personal\\s*information|family\\s*name|given\\s*name|education\\s*experience|基本信息|个人资料/.test(titleTxt + ' ' + labelsJoined)
+    ) {
+      return 'LOGIN_PAGE';
+    }
+
+    return 'APPLICATION_FORM_PAGE';
   }
 
   function findCaptchaInput(scope, pwdInput, allInputs) {
@@ -1225,13 +1365,21 @@ const CONTENT_JS = `
   }
 
   function fillLoginForm(username, password, allowAutoSubmit) {
+    if (classifyPortalPage() !== 'LOGIN_PAGE') {
+      return { filled: false, hasCaptcha: false };
+    }
+
     const allInputs = Array.from(
       document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="image"])')
     ).filter(isVisible);
 
     let pwdInputs = Array.from(document.querySelectorAll('input[type="password"]')).filter(isVisible);
     if (pwdInputs.length === 0) {
-      pwdInputs = allInputs.filter((inp) => /pass|pwd|密码/.test(getFieldContainerHint(inp)));
+      pwdInputs = allInputs.filter((inp) => {
+        const hint = getFieldContainerHint(inp);
+        if (/passport|护照|search|搜索/.test(hint)) return false;
+        return /\\b(?:password|passwd|pwd)\\b|登录密码|用户密码/.test(hint);
+      });
     }
     if (pwdInputs.length === 0) return { filled: false, hasCaptcha: false };
 
@@ -1244,14 +1392,20 @@ const CONTENT_JS = `
       if (inp === pwdInput || inp.type === 'password') return false;
       if (isCaptchaLike(inp)) return false;
       const hint = getFieldContainerHint(inp);
-      return /user|email|account|login|name|uname|phone|mobile|账号|邮箱|用户名|手机/.test(hint);
+      if (/passport|surname|given|family|search|搜索|护照/.test(hint)) return false;
+      return /\\b(?:user|username|email|account|login|uname|phone|mobile)\\b|账号|邮箱|用户名|手机/.test(hint);
     }) || null;
 
     if (!userInput) {
       for (let i = pwdIdx - 1; i >= 0; i--) {
         const candidate = allInputs[i];
         const type = (candidate.type || 'text').toLowerCase();
-        if ((type === 'text' || type === 'email' || type === 'tel' || type === '') && !isCaptchaLike(candidate) && !/search|搜索/.test(getOwnHintText(candidate))) {
+        const hint = getOwnHintText(candidate);
+        if (
+          (type === 'text' || type === 'email' || type === 'tel' || type === '') &&
+          !isCaptchaLike(candidate) &&
+          !/search|搜索|passport|护照|surname|given|family/.test(hint)
+        ) {
           userInput = candidate;
           break;
         }
@@ -1290,6 +1444,39 @@ const CONTENT_JS = `
     return { filled: filledAny, hasCaptcha: Boolean(captchaInput) };
   }
 
+  const DEMONYM_TO_COUNTRY = {
+    pakistani: 'pakistan',
+    bangladeshi: 'bangladesh',
+    afghan: 'afghanistan',
+    iranian: 'iran',
+    emirati: 'united arab emirates',
+    saudi: 'saudi arabia',
+    egyptian: 'egypt',
+    yemeni: 'yemen',
+    moroccan: 'morocco',
+    sudanese: 'sudan',
+    libyan: 'libya',
+    nigerian: 'nigeria',
+    ethiopian: 'ethiopia',
+    kenyan: 'kenya',
+    tanzanian: 'tanzania',
+    ghanaian: 'ghana',
+    zambian: 'zambia',
+    zimbabwean: 'zimbabwe',
+    indian: 'india',
+    nepalese: 'nepal',
+    nepali: 'nepal',
+    indonesian: 'indonesia',
+    malaysian: 'malaysia',
+    russian: 'russia',
+    turkish: 'turkey',
+    uzbek: 'uzbekistan',
+    kazakh: 'kazakhstan',
+    vietnamese: 'vietnam',
+    thai: 'thailand',
+    chinese: 'china',
+  };
+
   const VALUE_SYNONYM_GROUPS = [
     ['male', 'man', 'mr', '男', '男性'],
     ['female', 'woman', 'ms', 'mrs', 'miss', '女', '女性'],
@@ -1297,6 +1484,7 @@ const CONTENT_JS = `
     ['married', '已婚'],
     ['divorced', '离异', '离婚'],
     ['widowed', '丧偶'],
+    ['ordinary passport', 'ordinary', 'normal passport', 'regular passport', 'private passport', '普通护照', '因私普通护照'],
     ['father', 'dad', '父亲', '父', '爸爸'],
     ['mother', 'mom', '母亲', '母', '妈妈'],
     ['spouse', 'husband', 'wife', '配偶', '丈夫', '妻子'],
@@ -1304,22 +1492,24 @@ const CONTENT_JS = `
     ['sister', 'elder sister', 'younger sister', '姐妹', '姐姐', '妹妹'],
     ['son', '儿子'],
     ['daughter', '女儿'],
-    ['senior high', 'high school', 'senior middle school', 'secondary', '高中', '高级中学'],
+    ['senior high', 'high school', 'senior middle school', 'high school graduate', 'secondary school', 'secondary', '高中', '高级中学', '高中毕业'],
     ['junior high', 'junior middle school', 'middle school', '初中', '初级中学'],
     ['bachelor', 'undergraduate', '本科', '学士', '大学本科'],
     ['master', 'postgraduate', 'graduate', '硕士'],
     ['doctor', 'phd', 'doctoral', '博士'],
     ['associate', 'diploma', 'college', '专科', '大专'],
+    ['student', 'full time student', '学生', '在校学生'],
     ['yes', 'true', 'graduated', '是', '已毕业', '有'],
     ['no', 'false', 'none', 'healthy', 'good', '否', '未毕业', '无', '健康'],
-    ['islam', 'muslim', '伊斯兰教', '穆斯林'],
+    ['islam', 'islamism', 'muslim', '伊斯兰教', '穆斯林'],
     ['christian', 'christianity', '基督教'],
     ['buddhist', 'buddhism', '佛教'],
     ['hindu', 'hinduism', '印度教'],
   ];
 
   function normOptionToken(s) {
-    return String(s || '').toLowerCase().replace(/[^a-z0-9\\u4e00-\\u9fff]+/g, ' ').trim();
+    const tok = String(s || '').toLowerCase().replace(/[^a-z0-9\\u4e00-\\u9fff]+/g, ' ').trim();
+    return DEMONYM_TO_COUNTRY[tok] || tok;
   }
 
   function matchOptionByTextOrValue(candidates, rawValue) {
@@ -1500,16 +1690,47 @@ const CONTENT_JS = `
     return age > 0 && age < 120 ? String(age) : '';
   }
 
-  function isControlBlank(el) {
+  function isPortalDefaultTodayDate(el) {
+    if (!el || el.tagName === 'SELECT') return false;
+    const v = String(el.value || '').trim();
+    if (!v) return false;
+    const now = new Date();
+    const yyyy = String(now.getFullYear());
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const todayIso = yyyy + '-' + mm + '-' + dd;
+    const todaySlash = yyyy + '/' + mm + '/' + dd;
+    if (v !== todayIso && v !== todaySlash) return false;
+    const lbl = getCleanFieldLabel(el).toLowerCase();
+    if (/today|application\\s*date|sign\\s*date|填表日期/.test(lbl)) return false;
+    return true;
+  }
+
+  function isAccidentalCredentialValue(el, creds) {
+    if (!el || !creds) return false;
+    const v = String(el.value || '').trim();
+    if (!v) return false;
+    const vl = v.toLowerCase();
+    return (
+      (creds.username && vl === String(creds.username).trim().toLowerCase()) ||
+      (creds.password && v === creds.password)
+    );
+  }
+
+  function isControlBlank(el, creds) {
     if (!el) return false;
     if (el.tagName === 'SELECT') {
       const val = String(el.value || '').trim();
       if (!val) return true;
       const opt = el.options && el.options[el.selectedIndex];
       const txt = String(opt ? opt.textContent || opt.text : '').trim();
-      return /^(?:please\\s*select|select|choose|请选择|--)$/i.test(txt);
+      return /^(?:please\\s*select|select|choose|\\.+please\\s*select\\.+|请选择|--)$/i.test(txt);
     }
-    return !String(el.value || '').trim();
+    const raw = String(el.value || '').trim();
+    if (!raw) return true;
+    if (isPortalDefaultTodayDate(el)) return true;
+    if (creds && isAccidentalCredentialValue(el, creds)) return true;
+    return false;
   }
 
   function extractDynamicSectionItems(profile) {
@@ -2179,14 +2400,86 @@ const CONTENT_JS = `
     );
   }
 
-  function buildFlatFieldRules(profile) {
+  function deriveEmailPasswordClient(email, fallbackPassport) {
+    const rawEmail = String(email || '').trim();
+    const localRaw = rawEmail.includes('@') ? rawEmail.split('@')[0] : rawEmail;
+    const cleaned = localRaw.replace(/[^a-zA-Z0-9._-]/g, '');
+    const base = cleaned || String(fallbackPassport || 'Student').replace(/[^a-zA-Z0-9]/g, '') || 'Student';
+    const norm = base.replace(/^[^a-zA-Z0-9]+/, '') || 'Student';
+    return norm.charAt(0).toUpperCase() + norm.slice(1) + '@123';
+  }
+
+  function deriveNativeLanguageClient(countryOrNationality) {
+    const raw = String(countryOrNationality || '').toLowerCase();
+    if (/pakistan/.test(raw)) return 'Urdu';
+    if (/bangladesh/.test(raw)) return 'Bengali';
+    if (/afghanistan/.test(raw)) return 'Pashto';
+    if (/iran/.test(raw)) return 'Persian';
+    if (/yemen|saudi|uae|united arab emirates|egypt|morocco|sudan|libya|iraq|jordan|syria|oman/.test(raw)) return 'Arabic';
+    if (/indonesia/.test(raw)) return 'Indonesian';
+    if (/malaysia/.test(raw)) return 'Malay';
+    if (/india/.test(raw)) return 'Hindi';
+    if (/nepal/.test(raw)) return 'Nepali';
+    if (/turkey|turkiye/.test(raw)) return 'Turkish';
+    if (/russia/.test(raw)) return 'Russian';
+    if (/vietnam/.test(raw)) return 'Vietnamese';
+    if (/thailand/.test(raw)) return 'Thai';
+    if (/ethiopia/.test(raw)) return 'Amharic';
+    return 'English';
+  }
+
+  function deriveSeniorHighClient(ed) {
+    if (ed && ed.seniorHigh && (ed.seniorHigh.schoolName || ed.seniorHigh.startDate || ed.seniorHigh.endDate)) {
+      return ed.seniorHigh;
+    }
+    const hist = Array.isArray(ed?.history) ? ed.history : [];
+    const senior =
+      hist.find((h) => /senior\\s*high|high\\s*school|secondary|高中/i.test(String(h.educationStatus || ''))) ||
+      hist[0];
+    const duration = String(senior?.studyDuration || ed?.duration || '').trim();
+    const parsed = parseDurationRange(duration);
+    return {
+      schoolName: String(senior?.universityName || ed?.institutionName || '').trim(),
+      major: String(senior?.major || ed?.subjectMajor || '').trim(),
+      duration,
+      startDate: parsed.startDate,
+      endDate: parsed.endDate,
+      educationStatus: String(senior?.educationStatus || ed?.highestDegree || 'SENIOR HIGH').trim(),
+    };
+  }
+
+  function buildFlatFieldRules(profile, pageIntent) {
     const p = profile.passport || {};
     const c = profile.contact || {};
     const ed = profile.education || {};
-    const ref = profile.referee || {};
+    const senior = deriveSeniorHighClient(ed);
     const eng = profile.englishProficiency || {};
     const par = profile.parents || {};
+    const nativeLang = p.nativeLanguage || deriveNativeLanguageClient(p.nationality || p.country);
+    const emailPass = c.generatedPortalPassword || deriveEmailPasswordClient(c.email, p.passportNumber);
+    const schoolVal = senior.schoolName || ed.institutionName || '';
+    const employerVal = profile.employerOrInstitution || schoolVal;
+
+    if (pageIntent === 'SEARCH_OR_LIST_PAGE') {
+      return [{ keys: ['search', 'keyword', 'query', 'passportno', 'passportnumber'], val: p.passportNumber }];
+    }
+
+    if (pageIntent === 'CREATE_STUDENT_ACCOUNT_PAGE') {
+      return [
+        { keys: ['passportno', 'passportnumber', 'passport_no', 'passportnum'], val: p.passportNumber },
+        { keys: ['surname', 'lastname', 'familyname', 'last_name'], val: p.surname },
+        { keys: ['givenname', 'firstname', 'first_name'], val: p.givenName },
+        { keys: ['accountemail', 'email', 'mail'], val: c.email },
+        { keys: ['password', 'passwd', 'pwd'], val: emailPass },
+        { keys: ['countryofcitizenship', 'nationality', 'citizenship', 'country'], val: p.nationality || p.country },
+        { keys: ['name'], exactLabelOnly: true, val: p.givenName || p.fullName },
+      ];
+    }
+
     return [
+      { keys: ['passporttype', 'passport_type'], val: p.passportType || 'Ordinary Passport' },
+      { keys: ['passportexpiration', 'passportexpiry', 'expirydate', 'expiredate', 'expirationdate', 'validuntil'], val: p.expiryDate },
+      { keys: ['passportissue', 'issuedate'], val: p.issueDate },
       { keys: ['passportno', 'passportnumber', 'passport_no', 'passportnum'], val: p.passportNumber },
       { keys: ['surname', 'lastname', 'familyname', 'last_name'], val: p.surname },
       { keys: ['givenname', 'firstname', 'first_name'], val: p.givenName },
@@ -2194,15 +2487,20 @@ const CONTENT_JS = `
       { keys: ['gender', 'sex'], val: p.gender },
       { keys: ['maritalstatus', 'marital', 'marriage'], val: p.maritalStatus },
       { keys: ['religion'], val: p.religion },
-      { keys: ['nationality', 'citizenship'], val: p.nationality },
-      { keys: ['countryofbirth', 'birthcountry', 'homecountry', 'country'], val: p.country || c.addressCountry },
+      { keys: ['nativelanguage', 'mothertongue'], val: nativeLang },
+      { keys: ['countryofgraduateschool', 'schoolcountry'], val: p.country || p.nationality },
+      { keys: ['countryofbirth', 'birthcountry'], val: p.country || p.nationality },
+      { keys: ['countryofcitizenship', 'nationality', 'citizenship', 'homecountry'], val: p.nationality || p.country },
       { keys: ['placeofbirth', 'birthplace', 'pob'], val: p.placeOfBirth },
       { keys: ['dateofbirth', 'dob', 'birthday', 'birthdate'], val: p.dateOfBirth },
-      { keys: ['issuedate', 'passportissue'], val: p.issueDate },
-      { keys: ['expirydate', 'expiredate', 'validuntil', 'passportexpiry'], val: p.expiryDate },
-      { keys: ['occupation', 'currentoccupation'], val: p.currentOccupation },
+      { keys: ['currentoccupation', 'occupation'], val: p.currentOccupation || 'Student' },
       { keys: ['drugtaking', 'drughistory'], val: p.drugHistory },
       { keys: ['physicalstatus', 'healthstatus'], val: p.physicalStatus },
+      { keys: ['employerorinstitution', 'institutionaffiliated', 'affiliatedinstitution', 'employer'], val: employerVal },
+      { keys: ['schoolofgraduation', 'graduationschool', 'graduateschool'], val: schoolVal },
+      { keys: ['highestlevelofeducation', 'highesteducation', 'highestdegree', 'educationlevel'], val: ed.highestDegree || senior.educationStatus || 'Senior High' },
+      { keys: ['majorofgraduation', 'major', 'subject', 'program'], val: ed.subjectMajor || senior.major },
+      { keys: ['school', 'university', 'institution'], val: schoolVal },
       { keys: ['province', 'state'], val: c.addressProvince },
       { keys: ['city'], val: c.addressCity },
       { keys: ['zip', 'postal', 'postcode'], val: c.addressZip },
@@ -2211,61 +2509,77 @@ const CONTENT_JS = `
       { keys: ['address', 'street', 'residence'], val: c.address },
       { keys: ['fathername', 'father'], val: par.father?.name },
       { keys: ['mothername', 'mother'], val: par.mother?.name },
-      { keys: ['refereename', 'recommendername'], val: ref.name },
-      { keys: ['refereeaddress', 'recommenderaddress'], val: ref.address },
-      { keys: ['refereephone', 'recommendertel'], val: ref.phone },
-      { keys: ['refereeemail', 'recommenderemail'], val: ref.email },
-      { keys: ['highestdegree', 'educationlevel'], val: ed.highestDegree },
-      { keys: ['school', 'university', 'institution'], val: ed.institutionName },
-      { keys: ['major', 'subject', 'program'], val: ed.subjectMajor },
       { keys: ['gpa', 'cgpa'], val: ed.gpa },
       { keys: ['englishtest', 'languageproficiency', 'ielts', 'toefl'], val: eng.testType },
-      { keys: ['englishscore', 'overallscore', 'score'], val: eng.overallScore },
-      { keys: ['passport'], val: p.passportNumber },
+      { keys: ['englishscore', 'overallscore'], val: eng.overallScore },
     ];
   }
 
-  function matchFlatRule(descriptor, rawHint, rules) {
-    for (const rule of rules) {
-      if (!rule.val) continue;
-      if (rule.keys.some((k) => descriptor.includes(k))) return rule.val;
+  function matchFlatRule(descriptor, rawHint, cleanLabel, rules, profile, pageIntent) {
+    const cleanLower = String(cleanLabel || '').toLowerCase();
+    const cleanCompact = cleanLower.replace(/[^a-z0-9]/g, '');
+
+    if (/chinese\\s*name|中文姓名|中文名/.test(cleanLower) || descriptor.includes('chinesename')) {
+      return profile?.passport?.chineseName || '';
     }
-    if (/性别/.test(rawHint)) return rules.find((r) => r.keys[0] === 'gender')?.val || '';
-    if (/婚姻/.test(rawHint)) return rules.find((r) => r.keys[0] === 'maritalstatus')?.val || '';
-    if (/国籍/.test(rawHint)) return rules.find((r) => r.keys[0] === 'nationality')?.val || '';
-    if (/宗教/.test(rawHint)) return rules.find((r) => r.keys[0] === 'religion')?.val || '';
-    if (/出生日期/.test(rawHint)) return rules.find((r) => r.keys[0] === 'dateofbirth')?.val || '';
-    if (/出生地/.test(rawHint)) return rules.find((r) => r.keys[0] === 'placeofbirth')?.val || '';
-    if (/护照号码|护照号/.test(rawHint)) return rules.find((r) => r.keys[0] === 'passportno')?.val || '';
-    if (/电话|手机/.test(rawHint)) return rules.find((r) => r.keys[0] === 'phone')?.val || '';
-    if (/邮箱|电子邮件/.test(rawHint)) return rules.find((r) => r.keys[0] === 'email')?.val || '';
-    if (/地址|住址/.test(rawHint)) return rules.find((r) => r.keys[0] === 'address')?.val || '';
+
+    if (/school\\s*time.*highest\\s*degree|highest\\s*degree.*from|highest\\s*degree.*to/.test(cleanLower) ||
+        descriptor.includes('schooltimeofyourhighestdegree')) {
+      const senior = deriveSeniorHighClient(profile.education || {});
+      if (/from|start|begin|— from/.test(cleanLower) || /from$/.test(descriptor)) return senior.startDate || '';
+      if (/to|end|finish|until|— to/.test(cleanLower) || /to$/.test(descriptor)) return senior.endDate || '';
+    }
+
+    if (pageIntent === 'CREATE_STUDENT_ACCOUNT_PAGE' && cleanCompact === 'name') {
+      return profile?.passport?.givenName || profile?.passport?.fullName || '';
+    }
+
+    for (const rule of rules) {
+      if (!rule.val || rule.exactLabelOnly) continue;
+      if (rule.keys.some((k) => cleanCompact.includes(k) || descriptor.includes(k))) {
+        return rule.val;
+      }
+    }
+    if (/性别/.test(rawHint)) return profile?.passport?.gender || '';
+    if (/婚姻/.test(rawHint)) return profile?.passport?.maritalStatus || '';
+    if (/国籍/.test(rawHint)) return profile?.passport?.nationality || '';
+    if (/宗教/.test(rawHint)) return profile?.passport?.religion || '';
+    if (/出生日期/.test(rawHint)) return profile?.passport?.dateOfBirth || '';
+    if (/出生地/.test(rawHint)) return profile?.passport?.placeOfBirth || '';
+    if (/护照号码|护照号/.test(rawHint)) return profile?.passport?.passportNumber || '';
+    if (/电话|手机/.test(rawHint)) return profile?.contact?.phone || '';
+    if (/邮箱|电子邮件/.test(rawHint)) return profile?.contact?.email || '';
+    if (/地址|住址/.test(rawHint)) return profile?.contact?.address || '';
     return '';
   }
 
-  async function fillApplicationFields(profile, scopes) {
+  async function fillApplicationFields(profile, scopes, pageIntent, creds) {
     if (!profile) return 0;
+    const activeIntent = pageIntent || classifyPortalPage();
+    if (activeIntent === 'LOGIN_PAGE') return 0;
+
     const activeScopes = Array.isArray(scopes) ? scopes : findDynamicSectionScopes();
-    const fieldRules = buildFlatFieldRules(profile);
+    const fieldRules = buildFlatFieldRules(profile, activeIntent);
     let count = 0;
 
-    // 1. Flat inputs, textareas, native selects, and custom UI dropdown triggers
     const controls = Array.from(document.querySelectorAll('input, select, textarea')).filter((el) => {
       if (!isVisible(el)) return false;
       const t = (el.type || '').toLowerCase();
-      if (t === 'password' || t === 'hidden' || t === 'submit' || t === 'button' || t === 'file' || t === 'image' || t === 'reset' || t === 'radio' || t === 'checkbox') return false;
+      if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'file' || t === 'image' || t === 'reset' || t === 'radio' || t === 'checkbox') return false;
+      if (t === 'password' && activeIntent !== 'CREATE_STUDENT_ACCOUNT_PAGE') return false;
       if (isCaptchaLike(el)) return false;
       if (isInsideDynamicScope(el, activeScopes)) return false;
-      return isControlBlank(el);
+      return isControlBlank(el, creds);
     });
 
     for (const ctrl of controls) {
       if (abortAutoFill) break;
+      const cleanLabel = getCleanFieldLabel(ctrl);
       const rawHint = getFieldContainerHint(ctrl);
-      const descriptor = ((ctrl.name || '') + ' ' + (ctrl.id || '') + ' ' + (ctrl.placeholder || '') + ' ' + rawHint)
+      const descriptor = (cleanLabel + ' ' + (ctrl.name || '') + ' ' + (ctrl.id || '') + ' ' + (ctrl.placeholder || ''))
         .toLowerCase()
         .replace(/[^a-z0-9]/g, '');
-      const matchedVal = matchFlatRule(descriptor, rawHint, fieldRules);
+      const matchedVal = matchFlatRule(descriptor, rawHint, cleanLabel, fieldRules, profile, activeIntent);
       if (!matchedVal) continue;
 
       const customWrap = ctrl.closest ? ctrl.closest('.el-select, .ant-select, .layui-form-select') : null;
@@ -2279,29 +2593,32 @@ const CONTENT_JS = `
       }
     }
 
-    // 2. Radio groups outside dynamic scopes
-    const radioGroups = new Map();
-    for (const r of Array.from(document.querySelectorAll('input[type="radio"]'))) {
-      if (!isVisible(r) || isInsideDynamicScope(r, activeScopes)) continue;
-      const key = r.name || r.id || ('grp_' + (r.closest && r.closest('td, .el-form-item, .ant-form-item, .form-group') ? getCleanFieldLabel(r) : ''));
-      if (!radioGroups.has(key)) radioGroups.set(key, []);
-      radioGroups.get(key).push(r);
-    }
-    for (const [, grp] of radioGroups) {
-      if (abortAutoFill) break;
-      if (grp.some((r) => r.checked)) continue;
-      const rawHint = getFieldContainerHint(grp[0]);
-      const descriptor = ((grp[0].name || '') + ' ' + rawHint).toLowerCase().replace(/[^a-z0-9]/g, '');
-      const matchedVal = matchFlatRule(descriptor, rawHint, fieldRules);
-      if (matchedVal && setRadioOrCheckboxGroup(grp, matchedVal)) {
-        count++;
+    if (activeIntent === 'APPLICATION_FORM_PAGE') {
+      const radioGroups = new Map();
+      for (const r of Array.from(document.querySelectorAll('input[type="radio"]'))) {
+        if (!isVisible(r) || isInsideDynamicScope(r, activeScopes)) continue;
+        const key = r.name || r.id || ('grp_' + (r.closest && r.closest('td, .el-form-item, .ant-form-item, .form-group') ? getCleanFieldLabel(r) : ''));
+        if (!radioGroups.has(key)) radioGroups.set(key, []);
+        radioGroups.get(key).push(r);
+      }
+      for (const [, grp] of radioGroups) {
+        if (abortAutoFill) break;
+        if (grp.some((r) => r.checked)) continue;
+        const cleanLabel = getCleanFieldLabel(grp[0]);
+        const rawHint = getFieldContainerHint(grp[0]);
+        const descriptor = (cleanLabel + ' ' + (grp[0].name || '') + ' ' + rawHint).toLowerCase().replace(/[^a-z0-9]/g, '');
+        const matchedVal = matchFlatRule(descriptor, rawHint, cleanLabel, fieldRules, profile, activeIntent);
+        if (matchedVal && setRadioOrCheckboxGroup(grp, matchedVal)) {
+          markControlFilled(grp[0]);
+          count++;
+        }
       }
     }
 
     return count;
   }
 
-  function collectUnmatchedPortalFields(activeScopes) {
+  function collectUnmatchedPortalFields(activeScopes, creds) {
     const out = [];
     const fieldMap = new Map();
     let seq = 0;
@@ -2309,16 +2626,16 @@ const CONTENT_JS = `
     const controls = Array.from(document.querySelectorAll('input, select, textarea')).filter((el) => {
       if (!isVisible(el)) return false;
       const t = (el.type || '').toLowerCase();
-      if (t === 'password' || t === 'hidden' || t === 'submit' || t === 'button' || t === 'file' || t === 'image' || t === 'reset' || t === 'radio' || t === 'checkbox') return false;
+      if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'file' || t === 'image' || t === 'reset' || t === 'radio' || t === 'checkbox') return false;
       if (isCaptchaLike(el)) return false;
       if (isInsideDynamicScope(el, activeScopes)) return false;
-      return isControlBlank(el);
+      return isControlBlank(el, creds);
     });
 
     for (const ctrl of controls) {
-      if (out.length >= 45) break;
+      if (out.length >= 60) break;
       const label = getCleanFieldLabel(ctrl);
-      if (!label && !ctrl.placeholder && !ctrl.name) continue;
+      if (!label && !ctrl.placeholder && !ctrl.name && !ctrl.id) continue;
       const key = 'f_' + (++seq);
       const customWrap = ctrl.closest ? ctrl.closest('.el-select, .ant-select, .layui-form-select') : null;
       let options = undefined;
@@ -2326,15 +2643,20 @@ const CONTENT_JS = `
         options = Array.from(ctrl.options || [])
           .filter((o) => !o.disabled)
           .map((o) => (o.textContent || o.text || o.value || '').trim())
-          .filter((t) => t && !/^(?:please\\s*select|select|choose|请选择|--)$/i.test(t))
-          .slice(0, 60);
+          .filter((t) => t && !/^(?:please\\s*select|select|choose|\\.+please\\s*select\\.+|请选择|--)$/i.test(t))
+          .slice(0, 120);
       }
       out.push({
         key,
         label: label || ctrl.name || ctrl.id || 'Field',
+        nameAttr: ctrl.name || '',
+        idAttr: ctrl.id || '',
+        sectionHeading: getNearestSectionHeading(ctrl),
         tagName: customWrap ? 'CUSTOM_SELECT' : ctrl.tagName,
         inputType: (ctrl.type || 'text').toLowerCase(),
         placeholder: ctrl.placeholder || '',
+        currentValue: String(ctrl.value || '').trim(),
+        isDefaultTodayDate: isPortalDefaultTodayDate(ctrl),
         options,
       });
       fieldMap.set(key, { kind: customWrap ? 'custom_select' : ctrl.tagName === 'SELECT' ? 'select' : 'input', el: customWrap || ctrl });
@@ -2349,7 +2671,7 @@ const CONTENT_JS = `
       radioGroups.get(gKey).push(r);
     }
     for (const [gKey, grp] of radioGroups) {
-      if (out.length >= 45) break;
+      if (out.length >= 60) break;
       if (grp.some((r) => r.checked)) continue;
       const label = getCleanFieldLabel(grp[0]) || gKey;
       const options = grp.map((inp) => {
@@ -2357,29 +2679,53 @@ const CONTENT_JS = `
         return ((wrap && wrap.textContent) || inp.value || '').replace(/\\s+/g, ' ').trim();
       }).filter(Boolean);
       const key = 'r_' + (++seq);
-      out.push({ key, label, tagName: 'RADIO', inputType: 'radio', options });
+      out.push({
+        key,
+        label,
+        nameAttr: grp[0].name || '',
+        idAttr: grp[0].id || '',
+        sectionHeading: getNearestSectionHeading(grp[0]),
+        tagName: 'RADIO',
+        inputType: 'radio',
+        options,
+      });
       fieldMap.set(key, { kind: 'radio', grp });
     }
 
     return { fields: out, fieldMap };
   }
 
-  async function applyAiMappings(mappings, fieldMap) {
+  async function applyAiMappings(mappings, fieldMap, skippedLowConfidenceKeys) {
     let applied = 0;
     for (const m of mappings || []) {
       if (abortAutoFill) break;
       const target = fieldMap.get(m.key);
       if (!target || !m.value) continue;
       if (target.kind === 'select') {
-        if (setSelectValue(target.el, m.value)) applied++;
+        if (setSelectValue(target.el, m.value)) {
+          markControlFilled(target.el);
+          applied++;
+        }
       } else if (target.kind === 'custom_select') {
-        if (await setCustomDropdownValue(target.el, m.value)) applied++;
+        if (await setCustomDropdownValue(target.el, m.value)) {
+          markControlFilled(target.el);
+          applied++;
+        }
       } else if (target.kind === 'radio') {
-        if (setRadioOrCheckboxGroup(target.grp, m.value)) applied++;
+        if (setRadioOrCheckboxGroup(target.grp, m.value)) {
+          markControlFilled(target.grp[0]);
+          applied++;
+        }
       } else {
         setNativeInputValue(target.el, formatValueForControl(target.el, m.value));
         applied++;
       }
+    }
+    for (const sk of skippedLowConfidenceKeys || []) {
+      const target = fieldMap.get(sk);
+      if (!target) continue;
+      const node = target.kind === 'radio' ? target.grp[0] : target.el;
+      if (node) markControlUncertain(node);
     }
     return applied;
   }
@@ -2398,9 +2744,12 @@ const CONTENT_JS = `
 
   async function fillAllPortalFields(profile, opts) {
     if (!profile) return 0;
+    const pageIntent = classifyPortalPage();
+    if (pageIntent === 'LOGIN_PAGE') return 0;
     const scopes = findDynamicSectionScopes();
-    const flatCount = await fillApplicationFields(profile, scopes);
-    const dynamicCount = await fillDynamicSections(profile, opts);
+    const flatCount = await fillApplicationFields(profile, scopes, pageIntent, activeAppData?.credentials);
+    const dynamicCount =
+      pageIntent === 'APPLICATION_FORM_PAGE' ? await fillDynamicSections(profile, opts) : 0;
     return flatCount + dynamicCount;
   }
 
@@ -2408,23 +2757,40 @@ const CONTENT_JS = `
     const profile = msg.profileData;
     if (!profile) return { ok: false, error: 'Missing student portfolio.' };
     abortAutoFill = false;
+    activeProfileData = profile;
+    if (!activeAppData) {
+      activeAppData = { universityName: msg.pageTitle || 'Portal', studentId: msg.studentId };
+    }
+    showCornerBadge(activeAppData, profile, false);
+    const pageIntent = classifyPortalPage();
+    const creds = (msg.appData && msg.appData.credentials) || (activeAppData && activeAppData.credentials) || null;
 
+    if (pageIntent === 'LOGIN_PAGE' && creds) {
+      updateBadgeStatus('Filling login...', true);
+      const lRes = fillLoginForm(creds.username, creds.password, false);
+      const n = lRes.filled ? (creds.username && creds.password ? 2 : 1) : 0;
+      updateBadgeStatus(n > 0 ? 'Login Filled' : 'Ready', false);
+      return { ok: true, aborted: false, filledBoxes: n, totalBoxes: n, stageLabel: 'Login checked' };
+    }
+
+    updateBadgeStatus('Filling fields...', true);
     const scopes = findDynamicSectionScopes();
     emitPopupProgress(2, 3, 'Filling profile & dropdowns...', '2 / 6');
-    const flatCount = await fillApplicationFields(profile, scopes);
+    const flatCount = await fillApplicationFields(profile, scopes, pageIntent, creds);
 
     let dynamicCount = 0;
-    if (!abortAutoFill) {
+    if (!abortAutoFill && pageIntent === 'APPLICATION_FORM_PAGE') {
       emitPopupProgress(4, 5, 'Filling family & education rows...', '4 / 6');
       dynamicCount = await fillDynamicSections(profile, { forceRefill: true });
     }
 
     let aiCount = 0;
-    const collected = collectUnmatchedPortalFields(scopes);
+    const collected = collectUnmatchedPortalFields(scopes, creds);
     const initialUnmatched = collected.fields.length;
 
     if (!abortAutoFill && initialUnmatched > 0 && msg.studentId && msg.apiOrigin && msg.token) {
-      emitPopupProgress(5, 6, 'Analyzing remaining boxes...', '5 / 6');
+      updateBadgeStatus('AI analyzing boxes...', true);
+      emitPopupProgress(5, 6, 'AI + Cache analyzing boxes...', '5 / 6');
       const aiResp = await new Promise((resolve) => {
         chrome.runtime.sendMessage(
           {
@@ -2434,18 +2800,20 @@ const CONTENT_JS = `
             studentId: msg.studentId,
             pageTitle: msg.pageTitle || document.title || '',
             pageUrl: msg.pageUrl || window.location.href,
+            pageIntent,
             fields: collected.fields,
           },
           (r) => resolve(r || { ok: false, mappings: [] })
         );
       });
       if (!abortAutoFill && aiResp && aiResp.ok && Array.isArray(aiResp.mappings)) {
-        aiCount = await applyAiMappings(aiResp.mappings, collected.fieldMap);
+        aiCount = await applyAiMappings(aiResp.mappings, collected.fieldMap, aiResp.skippedLowConfidenceKeys);
       }
     }
 
     const filledBoxes = flatCount + dynamicCount + aiCount;
     const totalBoxes = Math.max(filledBoxes, filledBoxes + Math.max(0, initialUnmatched - aiCount));
+    updateBadgeStatus(abortAutoFill ? 'Stopped' : ('Filled ' + filledBoxes + ' box' + (filledBoxes === 1 ? '' : 'es')), false);
     return {
       ok: true,
       aborted: abortAutoFill,
@@ -2461,36 +2829,68 @@ const CONTENT_JS = `
     const box = document.createElement('div');
     box.id = 'crm-autofill-badge';
     box.style.cssText =
-      'position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#0B1F3A;color:#FAF7F0;border:1.5px solid #C9A24B;border-radius:12px;padding:10px 14px;font-family:system-ui,sans-serif;font-size:12px;box-shadow:0 10px 25px rgba(0,0,0,0.28);display:flex;align-items:center;gap:10px;';
+      'position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#0B1F3A;color:#FAF7F0;border:1.5px solid #C9A24B;border-radius:12px;padding:8px 12px;font-family:system-ui,sans-serif;font-size:12px;box-shadow:0 10px 25px rgba(0,0,0,0.32);display:flex;align-items:center;gap:8px;';
 
-    const label = document.createElement('span');
-    label.textContent =
-      'CRM: ' + (appData?.universityName || 'Portal') + (hasCaptcha ? ' (Enter CAPTCHA)' : ' Ready');
-    label.style.fontWeight = '600';
+    const titleWrap = document.createElement('div');
+    titleWrap.style.cssText = 'display:flex;flex-direction:column;line-height:1.2;margin-right:2px;';
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = 'Fill Form';
-    btn.style.cssText =
-      'background:#C9A24B;color:#0B1F3A;border:none;border-radius:7px;padding:5px 10px;font-weight:700;cursor:pointer;font-size:11px;';
-    btn.onclick = async () => {
-      btn.disabled = true;
-      if (appData?.credentials) {
-        fillLoginForm(appData.credentials.username, appData.credentials.password, false);
-      }
-      const n = await fillAllPortalFields(profileData, { forceRefill: true });
-      btn.disabled = false;
-      label.textContent = n > 0 ? 'Filled ' + n + ' field(s)!' : 'Login / Fields Checked';
+    const uniLabel = document.createElement('span');
+    uniLabel.textContent = 'CRM: ' + (appData?.universityName || 'Portal');
+    uniLabel.style.cssText = 'font-weight:700;font-size:11.5px;color:#FAF7F0;';
+
+    const statusLbl = document.createElement('span');
+    statusLbl.id = 'crm-autofill-status-lbl';
+    statusLbl.textContent = hasCaptcha ? 'Enter CAPTCHA' : 'Ready (Click Start)';
+    statusLbl.style.cssText = 'font-size:10.5px;color:#FDE68A;font-weight:600;';
+
+    titleWrap.appendChild(uniLabel);
+    titleWrap.appendChild(statusLbl);
+
+    const startBtn = document.createElement('button');
+    startBtn.id = 'crm-autofill-start-btn';
+    startBtn.type = 'button';
+    startBtn.textContent = '▶ Start';
+    startBtn.style.cssText =
+      'background:#C9A24B;color:#0B1F3A;border:none;border-radius:7px;padding:5px 10px;font-weight:800;cursor:pointer;font-size:11px;';
+    startBtn.onclick = async () => {
+      abortAutoFill = false;
+      chrome.storage.local.set({ crmAutofillPaused: false });
+      chrome.storage.local.get(['crmPortalConfig'], async (cfgRes) => {
+        const cfg = (cfgRes && cfgRes.crmPortalConfig) || {};
+        const sId = appData?.studentId || profileData?.studentId || 0;
+        await runSmartPortalAutoFill({
+          studentId: sId,
+          apiOrigin: cfg.apiOrigin || '',
+          token: cfg.token || '',
+          profileData,
+          appData,
+          pageTitle: document.title || '',
+          pageUrl: window.location.href,
+        });
+      });
+    };
+
+    const stopBtn = document.createElement('button');
+    stopBtn.id = 'crm-autofill-stop-btn';
+    stopBtn.type = 'button';
+    stopBtn.textContent = '■ Stop';
+    stopBtn.style.cssText =
+      'background:#DC2626;color:#FFFFFF;border:none;border-radius:7px;padding:5px 10px;font-weight:800;cursor:pointer;font-size:11px;';
+    stopBtn.onclick = () => {
+      abortAutoFill = true;
+      chrome.storage.local.set({ crmAutofillPaused: true });
+      updateBadgeStatus('Stopped', false);
     };
 
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = '✕';
-    close.style.cssText = 'background:transparent;color:#94a3b8;border:none;cursor:pointer;font-size:13px;';
+    close.style.cssText = 'background:transparent;color:#94a3b8;border:none;cursor:pointer;font-size:13px;padding:0 2px;';
     close.onclick = () => box.remove();
 
-    box.appendChild(label);
-    box.appendChild(btn);
+    box.appendChild(titleWrap);
+    box.appendChild(startBtn);
+    box.appendChild(stopBtn);
     box.appendChild(close);
     document.body.appendChild(box);
   }
@@ -2500,23 +2900,37 @@ const CONTENT_JS = `
     activeProfileData = profileData;
     const creds = appData?.credentials || {};
 
-    let attempts = 0;
-    const tryFill = async () => {
-      attempts++;
-      const res = fillLoginForm(creds.username, creds.password, true);
-      await fillAllPortalFields(profileData, { forceRefill: false });
-      if (res.filled || attempts >= 1) {
-        showCornerBadge(appData, profileData, res.hasCaptcha);
-      }
-      if (!res.filled && attempts < 14) {
-        setTimeout(() => {
-          void tryFill();
-        }, 650);
-      }
-    };
-    setTimeout(() => {
-      void tryFill();
-    }, 300);
+    chrome.storage.local.get(['crmAutofillPaused'], (pauseRes) => {
+      const paused = Boolean(pauseRes && pauseRes.crmAutofillPaused);
+      let attempts = 0;
+      const tryPortalCheck = async () => {
+        attempts++;
+        const intent = classifyPortalPage();
+        let hasCaptcha = false;
+        if (!paused && intent === 'LOGIN_PAGE') {
+          const res = fillLoginForm(creds.username, creds.password, true);
+          hasCaptcha = res.hasCaptcha;
+          showCornerBadge(appData, profileData, hasCaptcha);
+          if (res.filled) {
+            updateBadgeStatus(hasCaptcha ? 'Enter CAPTCHA' : 'Login Filled', false);
+            return;
+          }
+          if (attempts < 10) {
+            setTimeout(() => {
+              void tryPortalCheck();
+            }, 650);
+          }
+          return;
+        }
+        showCornerBadge(appData, profileData, false);
+        if (paused) {
+          updateBadgeStatus('Stopped', false);
+        }
+      };
+      setTimeout(() => {
+        void tryPortalCheck();
+      }, 300);
+    });
   }
 
   const hash = window.location.hash || '';
@@ -2529,6 +2943,7 @@ const CONTENT_JS = `
   if (token && apiOrigin && appId && studentId) {
     chrome.storage.local.set({
       crmPortalConfig: { apiOrigin, token, updatedAt: Date.now() },
+      crmAutofillPaused: false,
     });
     chrome.storage.local.get(['crmSessionsByAppId', 'crmAutofillSession'], (res) => {
       const now = Date.now();

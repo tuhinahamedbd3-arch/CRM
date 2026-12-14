@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import { motion } from 'motion/react';
 import {
   FilePenLine,
@@ -35,7 +35,11 @@ export const WORKSPACE_NAV_ITEMS: WorkspaceNavItem[] = [
 interface HeaderNavSwitcherProps {
   activeTab: WorkspaceNavTab;
   isStudentDetail?: boolean;
-  onChange: (tab: WorkspaceNavTab) => void;
+  onChange: (
+    tab: WorkspaceNavTab,
+    anchorRect?: { top: number; height: number; left: number; width: number }
+  ) => void;
+  onPrefetch?: (tab: WorkspaceNavTab) => void;
   orientation?: 'vertical' | 'horizontal';
   pillId?: string;
 }
@@ -44,10 +48,10 @@ export function HeaderNavSwitcher({
   activeTab,
   isStudentDetail = false,
   onChange,
+  onPrefetch,
   orientation = 'vertical',
   pillId = 'sidebar-nav-active-pill',
 }: HeaderNavSwitcherProps) {
-  const hasSwitchedRef = useRef(false);
   const isVertical = orientation === 'vertical';
 
   return (
@@ -57,8 +61,8 @@ export function HeaderNavSwitcher({
       aria-label="Workspace Navigation"
       className={
         isVertical
-          ? 'flex w-full flex-col gap-1.5 rounded-xl border-2 border-[#141414] bg-white p-1.5 shadow-[3px_3px_0_#141414] dark:border-[#FF8EB4]/50 dark:bg-[#2A1421] dark:shadow-[3px_3px_0_#09090B]'
-          : 'inline-flex max-w-full shrink-0 items-center gap-1 overflow-x-auto rounded-lg border-2 border-[#141414] bg-white p-1 shadow-[3px_3px_0_#141414] dark:border-[#FF8EB4]/50 dark:bg-[#2A1421]'
+          ? 'neu-tray flex w-full flex-col gap-1 rounded-2xl p-2'
+          : 'neu-tray inline-flex max-w-full shrink-0 items-center gap-1 overflow-x-auto rounded-2xl p-1.5'
       }
     >
       {WORKSPACE_NAV_ITEMS.map((item) => {
@@ -72,59 +76,47 @@ export function HeaderNavSwitcher({
             type="button"
             role="tab"
             aria-selected={isActive}
-            onClick={() => {
-              if (!isActive) {
-                hasSwitchedRef.current = true;
-              }
-              onChange(item.id);
+            onMouseEnter={() => onPrefetch?.(item.id)}
+            onFocus={() => onPrefetch?.(item.id)}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              onChange(item.id, {
+                top: r.top,
+                height: r.height,
+                left: r.left,
+                width: r.width,
+              });
             }}
-            className={`relative z-10 inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap transition-colors duration-150 select-none ${
+            className={`relative z-10 inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap transition-none active:scale-[0.985] select-none ${
               isVertical
-                ? 'w-full justify-start gap-2.5 rounded-lg px-3.5 py-2.5 text-[13px] font-semibold'
-                : 'gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold'
+                ? 'w-full justify-start gap-2.5 rounded-xl px-3.5 py-2.5 text-[13px] font-semibold'
+                : 'gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold'
             } ${
               isActive
-                ? 'text-[#141414] dark:text-white'
-                : 'text-[#141414] hover:bg-[#141414]/5 hover:text-[#141414] dark:text-[#FFE4EF] dark:hover:bg-white/10 dark:hover:text-[#EFE94E]'
+                ? 'text-white dark:text-white'
+                : 'text-[#475569] hover:bg-[#FDF2F2] hover:text-[#7F1D1D] dark:text-[#E3AFC6] dark:hover:bg-white/12 dark:hover:text-[#FDA4AF]'
             }`}
           >
             {isActive && (
               <motion.span
                 layoutId={pillId}
                 aria-hidden="true"
-                initial={
-                  hasSwitchedRef.current ? { scaleX: 1, scaleY: 1 } : false
-                }
-                animate={
-                  hasSwitchedRef.current
-                    ? {
-                        scaleX: [1.06, 0.98, 1],
-                        scaleY: [0.94, 1.03, 1],
-                      }
-                    : { scaleX: 1, scaleY: 1 }
-                }
+                initial={false}
                 transition={{
                   layout: {
-                    type: 'spring',
-                    stiffness: 170,
-                    damping: 16,
-                    mass: 1.15,
-                  },
-                  scaleX: {
-                    duration: 0.42,
-                    times: [0, 0.45, 1],
-                    ease: [0.22, 1, 0.36, 1],
-                  },
-                  scaleY: {
-                    duration: 0.42,
-                    times: [0, 0.45, 1],
-                    ease: [0.22, 1, 0.36, 1],
+                    type: 'tween',
+                    duration: 0.075,
+                    ease: 'easeOut',
                   },
                 }}
-                className="absolute inset-0 -z-10 origin-center rounded-lg border-2 border-[#141414] bg-white shadow-[2px_2px_0_#141414] dark:border-[#EFE94E]/60 dark:bg-[linear-gradient(180deg,#1B2B4B_0%,#0B1F3A_60%,#071324_100%)] dark:shadow-[inset_0_1px_0_rgba(239,233,78,0.28),0_2px_6px_rgba(20,20,20,0.3)]"
+                className="absolute inset-0 -z-10 rounded-xl border border-[#7F1D1D] bg-gradient-to-r from-[#7F1D1D] to-[#991B1B] shadow-[0_6px_16px_rgba(127,29,29,0.30)] dark:border-[#FB7185]/35 dark:from-[#881337] dark:to-[#9F1239] dark:shadow-[0_6px_16px_rgba(159,18,57,0.40)]"
               />
             )}
-            <Icon className={isVertical ? 'h-4 w-4 shrink-0' : 'h-3.5 w-3.5 shrink-0'} />
+            <Icon
+              className={`shrink-0 transition-none ${
+                isVertical ? 'h-4 w-4' : 'h-3.5 w-3.5'
+              } ${isActive ? 'text-white' : ''}`}
+            />
             <span className="truncate">{item.label}</span>
           </button>
         );

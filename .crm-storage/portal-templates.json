@@ -1,0 +1,18 @@
+{
+  "https://beihang.cucas.cn/apply/personal-info/{id}::APPLICATION_FORM_PAGE": {
+    "basic information|employer or institution affiliated|work_unit|work_unit||INPUT": {
+      "signature": "basic information|employer or institution affiliated|work_unit|work_unit||INPUT",
+      "label": "Employer or Institution Affiliated",
+      "profilePath": "employerOrInstitution",
+      "confidence": 0.96,
+      "updatedAt": "2026-12-14T03:38:29.308Z"
+    },
+    "basic information|passport type|passport_type|passport_type||SELECT": {
+      "signature": "basic information|passport type|passport_type|passport_type||SELECT",
+      "label": "Passport Type",
+      "profilePath": "passport.passportType",
+      "confidence": 0.99,
+      "updatedAt": "2026-12-14T03:38:29.309Z"
+    }
+  }
+}

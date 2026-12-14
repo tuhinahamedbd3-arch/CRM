@@ -131,12 +131,15 @@ export function classifyDocumentFromFilename(fileName: string): DocumentType | n
     base.includes('marksheet') ||
     base.includes('mark sheet') ||
     base.includes('grade sheet') ||
+    base.includes('grade report') ||
+    base.includes('statement of results') ||
+    base.includes('mark list') ||
     base.includes('academic record')
   ) {
     return 'Transcript';
   }
 
-  // 6. Academic Certificates (HSC, SSC, Senior High, Bachelor, Master, Diploma, Degree)
+  // 6. Academic Certificates (HSC, SSC, Senior High, Junior High, A/O Level, Honours, Bachelor, Master, Diploma, Degree)
   if (
     base.includes('hsc') ||
     base.includes('ssc') ||
@@ -144,12 +147,30 @@ export function classifyDocumentFromFilename(fileName: string): DocumentType | n
     base.includes('junior high') ||
     base.includes('high school') ||
     base.includes('a level') ||
+    base.includes('as level') ||
     base.includes('o level') ||
+    base.includes('igcse') ||
+    base.includes('gcse') ||
+    /\bgce\b/.test(base) ||
     base.includes('bachelor') ||
+    base.includes('honours') ||
+    base.includes('honors') ||
+    base.includes('honour') ||
+    base.includes('undergraduate') ||
+    base.includes('postgraduate') ||
+    /\bbsc\b/.test(base) ||
+    /\bbeng\b/.test(base) ||
+    /\bbba\b/.test(base) ||
     base.includes('master') ||
+    /\bmsc\b/.test(base) ||
+    /\bmba\b/.test(base) ||
+    /\bmphil\b/.test(base) ||
     base.includes('diploma') ||
     base.includes('degree') ||
     base.includes('graduation') ||
+    base.includes('provisional') ||
+    base.includes('testimonial') ||
+    base.includes('leaving') ||
     base.includes('certificate') ||
     base.includes('cert')
   ) {
@@ -342,10 +363,11 @@ export function formatScanCopyText(params: {
 
   const parents = [getVal('fatherName'), getVal('motherName')];
 
+  const rawMajor = (params.valuesByKey.subjectMajor || '').trim();
   const seniorDur = getVal('duration');
   const education = [
     getVal('institutionName'),
-    getVal('subjectMajor'),
+    rawMajor,
     seniorDur === 'ERROR / MISSING' ? seniorDur : normalizeDurationLine(seniorDur),
   ];
 

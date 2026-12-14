@@ -3,6 +3,11 @@
  * ISO date normalization, and visual-vs-MRZ passport cross-validator.
  */
 
+import {
+  normalizeAnyCalendarDate,
+  type CalendarNormalizationOptions,
+} from './calendarNormalization.ts';
+
 const MRZ_WEIGHTS = [7, 3, 1];
 
 export function computeMrzCheckDigit(input: string): string {
@@ -25,9 +30,36 @@ export function computeMrzCheckDigit(input: string): string {
   return String(total % 10);
 }
 
-export function normalizeIsoDate(raw: string | null | undefined): string | null {
+export function normalizeIsoDate(
+  raw: string | null | undefined,
+  options?: CalendarNormalizationOptions
+): string | null {
   if (!raw) return null;
   const cleaned = raw.trim();
+  if (!cleaned) return null;
+
+  // Detect non-Gregorian markers, dual-calendar expressions, localized scripts/digits,
+  // Thai B.E. years (2450..2650), or companion cross-document context first.
+  const hasExplicitCalendarHint =
+    /\b(?:E\.?\s*C\.?|B\.?\s*S\.?|B\.?\s*E\.?|A\.?\s*H\.?|ETHIOPIAN|BUDDHIST|HIJRI|BIKRAM|BENGALI|BANGABDA)(?!\w)/i.test(
+      cleaned
+    ) ||
+    /[^\x00-\x7F]/.test(cleaned) ||
+    /\(\s*\d{4}/.test(cleaned) ||
+    /\b2[456]\d{2}\b/.test(cleaned) ||
+    Boolean(options?.contextSnippet) ||
+    Boolean(options?.companionRefs && options.companionRefs.length > 0);
+
+  if (hasExplicitCalendarHint) {
+    const calRes = normalizeAnyCalendarDate(cleaned, options);
+    if (calRes.convertedFromLocal) {
+      return calRes.isoDate;
+    }
+    if (calRes.isoDate) {
+      return calRes.isoDate;
+    }
+  }
+
   const isoMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(cleaned);
   if (isoMatch) {
     const y = Number(isoMatch[1]);
@@ -85,6 +117,12 @@ export function normalizeIsoDate(raw: string | null | undefined): string | null 
     if (m && isValidCalendarDate(y, m, d)) {
       return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     }
+  }
+
+  // Final check for named non-Gregorian months (e.g. "1 TIKIMT 2019" or "1 Muharram 1446")
+  const fallbackCal = normalizeAnyCalendarDate(cleaned, options);
+  if (fallbackCal.convertedFromLocal && fallbackCal.isoDate) {
+    return fallbackCal.isoDate;
   }
 
   return null;
@@ -229,6 +267,7 @@ export interface PassportVisualExtraction {
   givenName?: string | null;
   gender?: string | null;
   nationality?: string | null;
+  country?: string | null;
   placeOfBirth?: string | null;
   dateOfBirth?: string | null;
   passportIssueDate?: string | null;
@@ -238,6 +277,7 @@ export interface PassportVisualExtraction {
   unreadableReasons?: Record<string, string>;
   confidences?: Record<string, number>;
   contextSnippets?: Record<string, string>;
+  originalDateNotes?: Record<string, string>;
 }
 
 const NATIONALITY_ISO3_ALIASES: Record<string, string[]> = {
@@ -375,7 +415,11 @@ export function crossValidatePassportVisualAndMrz(
     : { value: null, confidence: 0, conflictReason: reasons.placeOfBirth || 'Place of birth unreadable' };
 
   // 6. Date of Birth
-  const visDob = normalizeIsoDate(visual.dateOfBirth);
+  const countryHint = visual.country || visual.nationality || undefined;
+  const visDob = normalizeIsoDate(visual.dateOfBirth, {
+    countryHint,
+    contextSnippet: visual.contextSnippets?.dateOfBirth,
+  });
   const mrzDob = mrz?.validFormat && mrz.dobCheckValid ? mrz.dateOfBirth : null;
   let dateOfBirth: CrossValidatedPassportField;
   if (visDob && mrzDob && visDob !== mrzDob) {
@@ -396,7 +440,10 @@ export function crossValidatePassportVisualAndMrz(
   }
 
   // 7. Issue Date (not in MRZ)
-  const visIssue = normalizeIsoDate(visual.passportIssueDate);
+  const visIssue = normalizeIsoDate(visual.passportIssueDate, {
+    countryHint,
+    contextSnippet: visual.contextSnippets?.passportIssueDate,
+  });
   const passportIssueDate: CrossValidatedPassportField = visIssue
     ? { value: visIssue, confidence: conf.passportIssueDate ?? 0.88 }
     : {
@@ -406,7 +453,10 @@ export function crossValidatePassportVisualAndMrz(
       };
 
   // 8. Expiry Date
-  const visExp = normalizeIsoDate(visual.passportExpiryDate);
+  const visExp = normalizeIsoDate(visual.passportExpiryDate, {
+    countryHint,
+    contextSnippet: visual.contextSnippets?.passportExpiryDate,
+  });
   const mrzExp = mrz?.validFormat && mrz.expiryCheckValid ? mrz.expiryDate : null;
   let passportExpiryDate: CrossValidatedPassportField;
   if (visExp && mrzExp && visExp !== mrzExp) {

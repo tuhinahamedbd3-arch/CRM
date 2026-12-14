@@ -280,16 +280,16 @@ export function UniversityVaultModal({
             initial={{ scale: 0.96, opacity: 0, y: 10 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.96, opacity: 0, y: 10 }}
-            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border-2 border-[#141414] bg-white shadow-[6px_6px_0_#141414] dark:border-[#FF8EB4]/55 dark:bg-[#2A1421]"
+            className="neu-card flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl"
           >
             {/* Header */}
-            <div className="flex items-center justify-between gap-4 border-b-2 border-[#141414] bg-white px-6 py-4 text-[#141414] dark:border-[#FF8EB4]/40">
+            <div className="flex items-center justify-between gap-4 border-b border-slate-300/60 px-6 py-4 text-[#1E293B] dark:border-white/15 dark:text-[#FFF2F7]">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border-2 border-[#141414] bg-[#EFE94E] text-[#141414]">
+                <div className="neu-pill flex h-10 w-10 items-center justify-center rounded-xl text-[#2563EB] dark:text-[#EFE94E]">
                   <Lock className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="inline-block rounded border border-[#141414] bg-[#EFE94E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-[#141414]">
+                  <p className="inline-block rounded-lg bg-[#EFE94E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-[#141414]">
                     Hidden Agency Vault • Shortcut: Ctrl+Shift+U
                   </p>
                   <h2 className="font-serif-display mt-0.5 text-lg font-bold">
@@ -301,14 +301,14 @@ export function UniversityVaultModal({
                 type="button"
                 onClick={onClose}
                 aria-label="Close hidden university vault"
-                className="rounded-lg border border-[#141414] bg-white p-1.5 text-[#141414] hover:bg-[#FEF9D7]"
+                className="neu-pill rounded-xl p-1.5 text-[#1E293B] dark:text-[#FFF2F7]"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             {!isAdmin ? (
-              <div className="p-8 text-center text-sm text-[#2E1320] dark:text-[#E3AFC6]">
+              <div className="p-8 text-center text-sm text-[#475569] dark:text-[#E3AFC6]">
                 Admin privileges are required to view or upload the master university Excel vault.
               </div>
             ) : (
@@ -326,10 +326,10 @@ export function UniversityVaultModal({
                     const f = e.dataTransfer.files?.[0];
                     if (f) void handleExcelFile(f);
                   }}
-                  className={`rounded-2xl border-2 border-dashed p-6 transition ${
+                  className={`neu-inset rounded-2xl border-2 border-dashed p-6 transition ${
                     dragActive
-                      ? 'border-[#141414] bg-[#F5EE9D]/80'
-                      : 'border-[#141414]/35 bg-white dark:border-white/20 dark:bg-[#190C14]'
+                      ? 'border-[#2563EB] bg-[#F5EE9D]/55'
+                      : 'border-slate-400/40 dark:border-white/20'
                   }`}
                 >
                   <input
@@ -367,7 +367,7 @@ export function UniversityVaultModal({
                       <button
                         type="button"
                         onClick={downloadSampleCsv}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414]/30 bg-white px-3 py-2 text-xs font-semibold text-[#141414] hover:bg-slate-50 dark:border-white/15 dark:bg-[#2A1421] dark:text-white"
+                        className="neu-pill inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#1E293B] dark:text-white"
                       >
                         <Download className="h-3.5 w-3.5" />
                         Sample CSV
@@ -376,7 +376,7 @@ export function UniversityVaultModal({
                         type="button"
                         disabled={uploading}
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white shadow hover:bg-[#16345d] disabled:opacity-60 dark:bg-[#FF8EB4] dark:text-[#141414]"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/60 bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white shadow-[4px_4px_10px_rgba(145,160,185,0.48)] hover:bg-[#16345d] disabled:opacity-60 dark:border-white/15 dark:bg-[#FF8EB4] dark:text-[#141414]"
                       >
                         <UploadCloud className="h-4 w-4" />
                         {uploading ? 'Analyzing Excel...' : 'Upload Excel'}
@@ -403,7 +403,7 @@ export function UniversityVaultModal({
                       {importSummary.detectedMappings.map((m) => (
                         <div
                           key={m.sheetName}
-                          className="rounded-lg bg-white shadow-[3px_3px_0_#141414] px-2.5 py-1.5 text-[11px] dark:bg-[#2A1421]"
+                          className="neu-pill rounded-xl px-2.5 py-1.5 text-[11px]"
                         >
                           <span className="font-semibold">Sheet: {m.sheetName}</span> • Mapped:{' '}
                           {Object.entries(m.mappedColumns)
@@ -425,16 +425,16 @@ export function UniversityVaultModal({
                 {editingId !== null && (
                   <form
                     onSubmit={handleSaveEdit}
-                    className="grid grid-cols-1 gap-3 rounded-xl border border-[#141414] bg-white p-4 sm:grid-cols-2 dark:bg-[#190C14]"
+                    className="neu-card grid grid-cols-1 gap-3 rounded-2xl p-4 sm:grid-cols-2"
                   >
                     <div className="sm:col-span-2 flex items-center justify-between">
-                      <span className="text-xs font-bold text-[#141414] dark:text-[#EFE94E]">
+                      <span className="text-xs font-bold text-[#1E293B] dark:text-[#EFE94E]">
                         Edit University Vault Entry
                       </span>
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="text-xs text-[#2E1320] hover:underline"
+                        className="text-xs text-[#475569] hover:underline dark:text-[#E3AFC6]"
                       >
                         Cancel
                       </button>
@@ -446,7 +446,7 @@ export function UniversityVaultModal({
                         setEditForm((p) => ({ ...p, portalUrl: e.target.value }))
                       }
                       placeholder="Portal Link (http://...)"
-                      className="rounded-lg border border-[#141414]/30 bg-white px-3 py-1.5 text-xs sm:col-span-2 dark:border-white/15 dark:bg-[#2A1421]"
+                      className="neu-inset rounded-xl px-3 py-1.5 text-xs sm:col-span-2"
                     />
                     <input
                       type="text"
@@ -455,7 +455,7 @@ export function UniversityVaultModal({
                         setEditForm((p) => ({ ...p, username: e.target.value }))
                       }
                       placeholder="User ID / Email"
-                      className="rounded-lg border border-[#141414]/30 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#2A1421]"
+                      className="neu-inset rounded-xl px-3 py-1.5 text-xs"
                     />
                     <input
                       type="text"
@@ -464,7 +464,7 @@ export function UniversityVaultModal({
                         setEditForm((p) => ({ ...p, password: e.target.value }))
                       }
                       placeholder="Password"
-                      className="rounded-lg border border-[#141414]/30 bg-white px-3 py-1.5 text-xs dark:border-white/15 dark:bg-[#2A1421]"
+                      className="neu-inset rounded-xl px-3 py-1.5 text-xs"
                     />
                     <input
                       type="text"
@@ -473,13 +473,13 @@ export function UniversityVaultModal({
                         setEditForm((p) => ({ ...p, notes: e.target.value }))
                       }
                       placeholder="Portal Notes / Remarks"
-                      className="rounded-lg border border-[#141414]/30 bg-white px-3 py-1.5 text-xs sm:col-span-2 dark:border-white/15 dark:bg-[#2A1421]"
+                      className="neu-inset rounded-xl px-3 py-1.5 text-xs sm:col-span-2"
                     />
                     <div className="sm:col-span-2 flex justify-end">
                       <button
                         type="submit"
                         disabled={savingEdit}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1F3A] px-4 py-1.5 text-xs font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1F3A] px-4 py-1.5 text-xs font-semibold text-white shadow-[3px_3px_8px_rgba(145,160,185,0.45)] dark:bg-[#FF8EB4] dark:text-[#141414]"
                       >
                         <Save className="h-3.5 w-3.5" />
                         {savingEdit ? 'Saving...' : 'Save Changes'}
@@ -491,21 +491,21 @@ export function UniversityVaultModal({
                 {/* Search + Vault Table */}
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#141414] dark:text-[#FFF0F6]">
-                      <Sparkles className="h-4 w-4 text-[#141414]" />
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#1E293B] dark:text-[#FFF0F6]">
+                      <Sparkles className="h-4 w-4 text-[#2563EB] dark:text-[#EFE94E]" />
                       Stored Universities ({rows.length}) •{' '}
                       <span className="text-emerald-700 dark:text-emerald-300">
                         {rows.filter((r) => r.hasCredentials).length} with encrypted credentials
                       </span>
                     </div>
                     <div className="relative w-full sm:w-64">
-                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#2E1320]" />
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#475569] dark:text-[#E3AFC6]" />
                       <input
                         type="text"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder="Search university, link, note..."
-                        className="w-full rounded-lg border border-[#141414]/30 bg-white py-1.5 pl-8 pr-3 text-xs dark:border-white/15 dark:bg-[#190C14]"
+                        className="neu-inset w-full rounded-xl py-1.5 pl-8 pr-3 text-xs"
                       />
                     </div>
                   </div>
@@ -513,7 +513,7 @@ export function UniversityVaultModal({
                   {loading ? (
                     <div className="h-40 animate-pulse rounded-xl bg-slate-100 dark:bg-white/10" />
                   ) : (
-                    <div className="max-h-72 overflow-y-auto rounded-xl border border-[#141414]/20 dark:border-white/10">
+                    <div className="neu-inset max-h-72 overflow-y-auto rounded-2xl">
                       <table className="w-full text-left text-xs">
                         <thead className="sticky top-0 bg-[#F5EE9D] text-[11px] font-semibold uppercase tracking-wider text-[#2E1320] dark:bg-[#190C14] dark:text-[#E3AFC6]">
                           <tr>
@@ -581,7 +581,7 @@ export function UniversityVaultModal({
                                       {Object.entries(u.extraMeta).map(([k, v]) => (
                                         <span
                                           key={k}
-                                          className="rounded border border-[#141414]/20 bg-[#F5EE9D] px-1.5 py-0.5 text-[10px] dark:border-white/10 dark:bg-[#190C14]"
+                                          className="rounded-lg border border-amber-300/60 bg-[#F5EE9D]/80 px-1.5 py-0.5 text-[10px] font-medium text-[#1E293B] dark:border-white/10 dark:bg-[#190C14] dark:text-[#EFE94E]"
                                         >
                                           {k}: {v}
                                         </span>
@@ -589,7 +589,7 @@ export function UniversityVaultModal({
                                     </div>
                                   )}
                                   {rev && (
-                                    <div className="mt-1.5 space-y-1 rounded-lg border border-[#141414] bg-[#0B1F3A] p-2 text-[11px] text-white">
+                                    <div className="mt-1.5 space-y-1 rounded-xl border border-white/15 bg-[#0B1F3A] p-2.5 text-[11px] text-white shadow-[4px_4px_10px_rgba(145,160,185,0.45)]">
                                       <div className="flex items-center justify-between gap-2">
                                         <span>
                                           ID:{' '}
@@ -643,7 +643,7 @@ export function UniversityVaultModal({
                                       disabled={revealingId === u.id}
                                       onClick={() => handleToggleReveal(u.id)}
                                       aria-label={rev ? 'Hide login' : 'Reveal login'}
-                                      className="rounded-md border border-[#141414]/30 p-1.5 text-[#141414] hover:bg-[#F5EE9D] dark:border-white/15 dark:text-white dark:hover:bg-white/10"
+                                      className="neu-pill rounded-lg p-1.5 text-[#1E293B] hover:text-[#2563EB] dark:text-white"
                                     >
                                       {rev ? (
                                         <EyeOff className="h-3.5 w-3.5" />
@@ -655,7 +655,7 @@ export function UniversityVaultModal({
                                       type="button"
                                       onClick={() => handleStartEdit(u)}
                                       aria-label={`Edit ${u.name}`}
-                                      className="rounded-md border border-[#141414]/30 p-1.5 text-[#141414] hover:bg-[#F5EE9D] dark:border-white/15 dark:text-white dark:hover:bg-white/10"
+                                      className="neu-pill rounded-lg p-1.5 text-[#1E293B] hover:text-[#2563EB] dark:text-white"
                                     >
                                       <Edit3 className="h-3.5 w-3.5" />
                                     </button>

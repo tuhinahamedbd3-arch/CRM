@@ -242,7 +242,7 @@ async function classifySingleGuetFileWithGemini(
         process.env.LLM_MODEL,
         'gemini-4-hydrogen',
         aiCfg.fallbackModel,
-        'gemini-3.1-flash-lite',
+        'gemini-3.5-flash-lite',
       ].filter((m): m is string => Boolean(m && typeof m === 'string'))
     )
   );

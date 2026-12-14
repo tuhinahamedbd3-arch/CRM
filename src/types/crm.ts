@@ -57,6 +57,7 @@ export interface ResolvedField {
   durationCalculatedVerify?: boolean;
   candidates?: FieldCandidate[];
   contextSnippet?: string;
+  originalDateNote?: string;
 }
 
 export type ResolvedFieldsMap = Record<string, ResolvedField>;
@@ -177,6 +178,8 @@ export interface OtherDocMetadata {
   cscaScoreReport?: CscaScoreReportRecord;
   chineseStudyCertificate?: ChineseStudyCertificateRecord;
   chineseVisa?: ChineseVisaRecord;
+  original_date_note?: string;
+  originalDateNotes?: Record<string, string>;
 }
 
 export interface UploadedScanDocRef {
@@ -190,6 +193,18 @@ export interface UploadedScanDocRef {
   previewUrl: string;
 }
 
+export interface CrossDocMismatchWarning {
+  id: string;
+  fieldKey: 'fullName' | 'dateOfBirth' | 'passportNumber';
+  fieldLabel: string;
+  canonicalValue: string;
+  canonicalSource: string;
+  conflictingValue: string;
+  conflictingSource: string;
+  severity: 'high' | 'medium';
+  summary: string;
+}
+
 export interface ScanJobResult {
   jobId: string;
   elapsedMs: number;
@@ -197,6 +212,7 @@ export interface ScanJobResult {
   fields: ResolvedFieldsMap;
   otherMetadata: OtherDocMetadata[];
   documentValidityAlerts?: DocumentValidityRecord[];
+  crossDocWarnings?: CrossDocMismatchWarning[];
   englishProficiency?: EnglishProficiencyRecord;
   cscaScoreReport?: CscaScoreReportRecord;
   studentInChina?: StudentInChinaStatus;
@@ -211,6 +227,15 @@ export interface ScanJobResult {
     note: string;
   };
   portfolioProfile?: PortfolioExtendedProfile;
+}
+
+export type ScanEngineRoute = 'fast_lite' | 'deep_vision' | 'batch_4' | 'dual_rescue';
+
+export interface ScanEngineStats {
+  fastLite: number;
+  deepVision: number;
+  batch4: number;
+  dualRescue: number;
 }
 
 export interface ScanSSEEvent {
@@ -228,6 +253,8 @@ export interface ScanSSEEvent {
   progress?: number;
   stage?: string;
   detectedType?: DocumentType;
+  engineRoute?: ScanEngineRoute;
+  engineStats?: ScanEngineStats;
   fieldKey?: string;
   fieldLabel?: string;
   fieldValue?: string;
@@ -239,7 +266,26 @@ export interface ScanSSEEvent {
   error?: string;
 }
 
-export type ApplicationStatus = 'Draft' | 'Applied' | 'Offer' | 'Rejected';
+export type ApplicationStatus =
+  | 'Draft'
+  | 'Applied'
+  | 'Submitted'
+  | 'Pre admission'
+  | 'Admission letter'
+  | 'Admission+jw'
+  | 'Offer'
+  | 'Rejected';
+
+export const APPLICATION_STATUS_OPTIONS: ApplicationStatus[] = [
+  'Draft',
+  'Applied',
+  'Submitted',
+  'Pre admission',
+  'Admission letter',
+  'Admission+jw',
+  'Offer',
+  'Rejected',
+];
 
 export interface StaffUser {
   uid: string;
@@ -283,6 +329,14 @@ export interface ApplicationItem {
   updatedAt: string;
 }
 
+export interface StudentReadinessSummary {
+  readyCount: number;
+  totalCount: number;
+  missingLabels: string[];
+  hasExpiredAlert: boolean;
+  expiringCount: number;
+}
+
 export interface StudentCardItem {
   id: number;
   passportNumber: string;
@@ -299,6 +353,41 @@ export interface StudentCardItem {
   scannedPagesCount?: number;
   scannedAt?: string | null;
   photoUrl?: string;
+  photoThumbUrl?: string;
+  readiness?: StudentReadinessSummary;
+}
+
+export interface TrashStudentItem {
+  id: number;
+  passportNumber: string;
+  fullName: string;
+  nationality: string;
+  universityName: string;
+  majorName: string;
+  deletedAt: string;
+  daysLeft: number;
+}
+
+export interface TrashOfflineFormItem {
+  id: number;
+  universityName: string;
+  formTitle: string;
+  fileName: string;
+  fileFormat: string;
+  deletedAt: string;
+  daysLeft: number;
+}
+
+export interface DuplicateStudentMatch {
+  id: number;
+  passportNumber: string;
+  fullName: string;
+  dateOfBirth: string;
+  nationality: string;
+  universityName: string;
+  majorName: string;
+  createdAt: string;
+  matchReason: 'passport' | 'name_dob';
 }
 
 export interface StudentDocumentRecord {
@@ -347,6 +436,7 @@ export interface EducationHistoryRow {
   major: string;
   educationStatus: string;
   diplomaReceived?: string;
+  originalDateNote?: string;
 }
 
 export interface FamilyMemberRow {
@@ -419,6 +509,9 @@ export interface PortfolioExtendedProfile {
   chineseStudyCertificate?: ChineseStudyCertificateRecord;
   chineseVisa?: ChineseVisaRecord;
   photoStorageKey?: string;
+  crossDocWarnings?: CrossDocMismatchWarning[];
+  original_date_note?: string;
+  originalDateNotes?: Record<string, string>;
 }
 
 export interface StudentPortfolioDetail {
@@ -488,17 +581,73 @@ export interface DurationCacheEntry {
   updatedAt: string;
 }
 
+export interface DashboardExpiringAlert {
+  studentId: number;
+  fullName: string;
+  passportNumber: string;
+  universityName: string;
+  docLabel: string;
+  expiryDate: string;
+  daysRemaining: number | null;
+  status: 'expired' | 'expiring_soon';
+}
+
+export interface DashboardIncompleteStudent {
+  studentId: number;
+  fullName: string;
+  passportNumber: string;
+  universityName: string;
+  missingCount: number;
+  missingLabels: string[];
+}
+
+export interface DashboardStatusCounts {
+  Draft: number;
+  Applied: number;
+  Submitted: number;
+  Rejected: number;
+  'Pre admission': number;
+  'Admission letter': number;
+  'Admission+jw': number;
+  Offer: number;
+}
+
+export interface DashboardExcelSummary {
+  fileName: string;
+  sheetName: string;
+  uploadedAt: string;
+  sourceUrl?: string;
+  totalStudents: number;
+  matchedColumn: string;
+  counts: DashboardStatusCounts & { Other: number };
+  unmappedStatuses: Array<{ label: string; count: number }>;
+}
+
 export interface DashboardMetrics {
   totals: {
     students: number;
     applications: number;
     offers: number;
     documents: number;
+    drafts?: number;
+    applied?: number;
+    submitted?: number;
+    rejected?: number;
+    preAdmission?: number;
+    admissionLetter?: number;
+    admissionJw?: number;
+    expiringAlertsCount?: number;
+    incompleteCount?: number;
+    trashStudentsCount?: number;
   };
+  statusCounts?: DashboardStatusCounts;
+  excelSummary?: DashboardExcelSummary | null;
   studentsPerUniversity: Array<{ university: string; count: number }>;
   applicationsByStatus: Array<{ status: string; count: number }>;
   documentsPerDay: Array<{ day: string; count: number }>;
   studentPassportSlips: Array<{ id: number; passportNumber: string }>;
+  expiringAlerts?: DashboardExpiringAlert[];
+  incompletePortfolios?: DashboardIncompleteStudent[];
   recentAuditLogs: AuditLogItem[];
 }
 
@@ -555,8 +704,10 @@ export const OFFLINE_FORM_FIELD_OPTIONS: Array<{
   { key: 'targetMajor', label: 'Applying Major of Study', group: 'Application' },
   { key: 'studyStartYear', label: 'Proposed Study From - Year (YYYY)', group: 'Application' },
   { key: 'studyStartMonth', label: 'Proposed Study From - Month (MM)', group: 'Application' },
+  { key: 'studyStartDay', label: 'Proposed Study From - Day (DD)', group: 'Application' },
   { key: 'studyEndYear', label: 'Proposed Study To - Year (YYYY)', group: 'Application' },
   { key: 'studyEndMonth', label: 'Proposed Study To - Month (MM)', group: 'Application' },
+  { key: 'studyEndDay', label: 'Proposed Study To - Day (DD)', group: 'Application' },
   { key: 'studyStartMmYyyy', label: 'Proposed Study From (MM-YYYY)', group: 'Application' },
   { key: 'studyEndMmYyyy', label: 'Proposed Study To (MM-YYYY)', group: 'Application' },
   { key: 'seniorHighSchool', label: 'Senior High / University Name', group: 'Education' },
@@ -605,6 +756,7 @@ export const OFFLINE_FORM_FIELD_OPTIONS: Array<{
   { key: 'financialSupporterAddress', label: 'Financial Supporter Address', group: 'Financial Support' },
   { key: 'sponsorRelation', label: 'Sponsor / Guardian Relation (FATHER)', group: 'Family' },
   { key: 'fatherName', label: "Father / Sponsor's Name", group: 'Family' },
+  { key: 'fatherGender', label: "Father / Sponsor's Gender (MALE / FEMALE)", group: 'Family' },
   { key: 'fatherAge', label: "Father's Age (Auto-Calculated)", group: 'Family' },
   { key: 'fatherNationality', label: "Father's Nationality", group: 'Family' },
   { key: 'fatherOccupation', label: "Father's Occupation / Job", group: 'Family' },
@@ -677,6 +829,7 @@ export interface OfflineFormSlot {
   docxLocator?: string; // e.g. 't:0:r:2:c:1', 't:0:r:2:c:1:p:0', or 'p:14'
   docxTargetText?: string; // Exact existing sample/old text inside the slot to erase & replace in place
   docxLabelPrefix?: string; // Static printed label prefix inside the same cell/paragraph to preserve
+  docxLabelOccurrence?: number; // 1-based occurrence of docxLabelPrefix within the target paragraph
   docxReplaceMode?: 'auto' | 'replace_after_label' | 'replace_sample' | 'checkbox' | 'photo' | 'clear';
   detectedLabel: string; // Printed title/label detected before/above this box
   mappedFieldKey: string; // One of OFFLINE_FORM_FIELD_OPTIONS keys
@@ -772,9 +925,33 @@ export interface OfflineRuleConfigItem {
   isBuiltIn?: boolean;
 }
 
+export type HeroAnimationTheme = 'neon_globe' | 'flag_balls' | 'blood_drop' | 'china_admission';
+
+export type ScanAnimationMode = 'agent_pipeline' | 'shredder' | 'both';
+
+export const DEFAULT_HERO_FLAG_COUNTRIES = [
+  'BD',
+  'CN',
+  'YE',
+  'ET',
+  'PK',
+  'NG',
+  'ID',
+  'MA',
+  'IN',
+  'RU',
+  'MY',
+  'TH',
+  'GN',
+  'EG',
+];
+
 export interface CrmControlConfig {
   agencyName: string;
   agencySubtitle: string;
+  heroTheme: HeroAnimationTheme;
+  scanAnimationMode: ScanAnimationMode;
+  heroFlagCountries: string[];
   referee: RefereeProfile;
   aiEngine: {
     provider: 'gemini' | 'openai';
@@ -782,7 +959,9 @@ export interface CrmControlConfig {
     fallbackModel: string;
     maxConcurrency: number;
     fastLiteClassification: boolean;
+    hybridMultiEngine: boolean;
     autoPhotoWhiteBg: boolean;
+    keepPhotoOnlyAfterSave: boolean;
   };
   compliance: {
     medicalAlertMonths: number;
@@ -796,14 +975,19 @@ export interface CrmControlConfig {
 export const DEFAULT_CRM_CONTROL_CONFIG: CrmControlConfig = {
   agencyName: 'Student Application CRM',
   agencySubtitle: 'Admissions Intelligence',
+  heroTheme: 'neon_globe',
+  scanAnimationMode: 'agent_pipeline',
+  heroFlagCountries: [...DEFAULT_HERO_FLAG_COUNTRIES],
   referee: { ...DEFAULT_REFEREE_PROFILE },
   aiEngine: {
     provider: 'gemini',
-    primaryModel: 'gemini-4-hydrogen',
-    fallbackModel: 'gemini-3.1-flash-lite',
-    maxConcurrency: 4,
+    primaryModel: 'gemini-3.5-flash-lite',
+    fallbackModel: 'gemini-4-hydrogen',
+    maxConcurrency: 20,
     fastLiteClassification: true,
+    hybridMultiEngine: true,
     autoPhotoWhiteBg: true,
+    keepPhotoOnlyAfterSave: true,
   },
   compliance: {
     medicalAlertMonths: 3,

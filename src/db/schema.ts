@@ -72,6 +72,8 @@ export const students = pgTable('students', {
   createdByUid: text('created_by_uid').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  deletedAt: timestamp('deleted_at'),
+  deletedByUid: text('deleted_by_uid').notNull().default(''),
 });
 
 // 5. Uploaded Documents per Student
@@ -161,6 +163,8 @@ export const universityOfflineForms = pgTable('university_offline_forms', {
   createdByUid: text('created_by_uid').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  deletedAt: timestamp('deleted_at'),
+  deletedByUid: text('deleted_by_uid').notNull().default(''),
 });
 
 // 10. Persistent File Blobs (survives container resets so student photos, scans & forms never vanish)
@@ -180,4 +184,19 @@ export const crmSettings = pgTable('crm_settings', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
-
+// 12. Persistent Scan Jobs (survives server/container restarts & multi-instance routing)
+export const scanJobs = pgTable('scan_jobs', {
+  jobId: text('job_id').primaryKey(),
+  ownerUid: text('owner_uid').notNull(),
+  status: text('status').notNull().default('queued'), // 'queued' | 'processing' | 'completed' | 'failed'
+  activePassMessage: text('active_pass_message').notNull().default(''),
+  fileProgressJson: jsonb('file_progress_json').notNull(),
+  liveFindingsJson: jsonb('live_findings_json').notNull(),
+  inputDocsJson: jsonb('input_docs_json').notNull(),
+  resultJson: jsonb('result_json'),
+  error: text('error').notNull().default(''),
+  workerInstanceId: text('worker_instance_id').notNull().default(''),
+  workerPid: integer('worker_pid').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});

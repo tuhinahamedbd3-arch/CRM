@@ -16,6 +16,9 @@ function cloneDefaultConfig(): CrmControlConfig {
   return {
     agencyName: DEFAULT_CRM_CONTROL_CONFIG.agencyName,
     agencySubtitle: DEFAULT_CRM_CONTROL_CONFIG.agencySubtitle,
+    heroTheme: DEFAULT_CRM_CONTROL_CONFIG.heroTheme,
+    scanAnimationMode: DEFAULT_CRM_CONTROL_CONFIG.scanAnimationMode,
+    heroFlagCountries: [...DEFAULT_CRM_CONTROL_CONFIG.heroFlagCountries],
     referee: { ...DEFAULT_REFEREE_PROFILE },
     aiEngine: { ...DEFAULT_CRM_CONTROL_CONFIG.aiEngine },
     compliance: { ...DEFAULT_CRM_CONTROL_CONFIG.compliance },
@@ -35,6 +38,29 @@ export function mergeControlConfig(partial: Partial<CrmControlConfig> | null | u
     typeof partial.agencySubtitle === 'string' && partial.agencySubtitle.trim()
       ? partial.agencySubtitle.trim()
       : base.agencySubtitle;
+  const heroTheme =
+    partial.heroTheme === 'neon_globe' ||
+    partial.heroTheme === 'blood_drop' ||
+    partial.heroTheme === 'flag_balls' ||
+    partial.heroTheme === 'china_admission'
+      ? partial.heroTheme
+      : base.heroTheme;
+  const scanAnimationMode =
+    partial.scanAnimationMode === 'agent_pipeline' ||
+    partial.scanAnimationMode === 'shredder' ||
+    partial.scanAnimationMode === 'both'
+      ? partial.scanAnimationMode
+      : base.scanAnimationMode;
+  const heroFlagCountries =
+    Array.isArray(partial.heroFlagCountries) && partial.heroFlagCountries.length > 0
+      ? Array.from(
+          new Set(
+            partial.heroFlagCountries
+              .map((c) => String(c || '').trim().toUpperCase())
+              .filter(Boolean)
+          )
+        ).slice(0, 32)
+      : base.heroFlagCountries;
 
   const ref: Partial<CrmControlConfig['referee']> =
     partial.referee && typeof partial.referee === 'object' ? partial.referee : {};
@@ -53,28 +79,51 @@ export function mergeControlConfig(partial: Partial<CrmControlConfig> | null | u
 
   const ai: Partial<CrmControlConfig['aiEngine']> =
     partial.aiEngine && typeof partial.aiEngine === 'object' ? partial.aiEngine : {};
+  const provider = ai.provider === 'openai' ? ('openai' as const) : ('gemini' as const);
+  const normalizeGeminiModel = (rawModel: string | undefined, fallbackVal: string): string => {
+    const trimmed = typeof rawModel === 'string' ? rawModel.trim() : '';
+    if (!trimmed) return fallbackVal;
+    if (provider !== 'gemini') return trimmed;
+    const lower = trimmed.toLowerCase();
+    if (lower === 'gemini-3.1-flash-lite') return 'gemini-3.5-flash-lite';
+    if (lower === 'gemini-2.5-flash' || lower === 'gemini-2.0-flash' || lower === 'gemini-1.5-flash') {
+      return 'gemini-4-hydrogen';
+    }
+    if (
+      lower === 'gemini-3.1-pro' ||
+      lower === 'gemini-2.5-pro' ||
+      lower === 'gemini-2.0-pro' ||
+      lower === 'gemini-1.5-pro' ||
+      lower === 'gemini-pro'
+    ) {
+      return 'gemini-4-neon';
+    }
+    return trimmed;
+  };
   const aiEngine = {
-    provider: ai.provider === 'openai' ? ('openai' as const) : ('gemini' as const),
-    primaryModel:
-      typeof ai.primaryModel === 'string' && ai.primaryModel.trim()
-        ? ai.primaryModel.trim()
-        : base.aiEngine.primaryModel,
-    fallbackModel:
-      typeof ai.fallbackModel === 'string' && ai.fallbackModel.trim()
-        ? ai.fallbackModel.trim()
-        : base.aiEngine.fallbackModel,
+    provider,
+    primaryModel: normalizeGeminiModel(ai.primaryModel, base.aiEngine.primaryModel),
+    fallbackModel: normalizeGeminiModel(ai.fallbackModel, base.aiEngine.fallbackModel),
     maxConcurrency:
       typeof ai.maxConcurrency === 'number' && Number.isFinite(ai.maxConcurrency)
-        ? Math.min(12, Math.max(1, Math.round(ai.maxConcurrency)))
+        ? Math.min(20, Math.max(1, Math.round(ai.maxConcurrency)))
         : base.aiEngine.maxConcurrency,
     fastLiteClassification:
       typeof ai.fastLiteClassification === 'boolean'
         ? ai.fastLiteClassification
         : base.aiEngine.fastLiteClassification,
+    hybridMultiEngine:
+      typeof ai.hybridMultiEngine === 'boolean'
+        ? ai.hybridMultiEngine
+        : base.aiEngine.hybridMultiEngine,
     autoPhotoWhiteBg:
       typeof ai.autoPhotoWhiteBg === 'boolean'
         ? ai.autoPhotoWhiteBg
         : base.aiEngine.autoPhotoWhiteBg,
+    keepPhotoOnlyAfterSave:
+      typeof ai.keepPhotoOnlyAfterSave === 'boolean'
+        ? ai.keepPhotoOnlyAfterSave
+        : base.aiEngine.keepPhotoOnlyAfterSave,
   };
 
   const comp: Partial<CrmControlConfig['compliance']> =
@@ -126,6 +175,10 @@ export function mergeControlConfig(partial: Partial<CrmControlConfig> | null | u
   return {
     agencyName,
     agencySubtitle,
+    heroTheme,
+    scanAnimationMode,
+    heroFlagCountries:
+      heroFlagCountries.length > 0 ? heroFlagCountries : base.heroFlagCountries,
     referee,
     aiEngine,
     compliance,

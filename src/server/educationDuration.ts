@@ -2,6 +2,10 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { educationDurationCache } from '../db/schema.ts';
+import {
+  normalizeAnyCalendarDate,
+  type CalendarNormalizationOptions,
+} from './calendarNormalization.ts';
 import { normalizeIsoDate } from './mrz.ts';
 
 export type EducationLevelKey =
@@ -410,31 +414,148 @@ export function inferCityFromPlaceOrAddress(
   return '';
 }
 
+export const EDUCATION_LEVEL_RANK: Record<EducationLevelKey, number> = {
+  phd: 6,
+  master: 5,
+  bachelor: 4,
+  diploma: 3,
+  senior_high: 2,
+  junior_high: 1,
+  unknown: 0,
+};
+
+export function educationLevelDisplayLabel(levelKey: EducationLevelKey): string {
+  switch (levelKey) {
+    case 'phd':
+      return 'PHD';
+    case 'master':
+      return 'MASTER';
+    case 'bachelor':
+      return 'BACHELOR';
+    case 'diploma':
+      return 'DIPLOMA';
+    case 'junior_high':
+      return 'JUNIOR HIGH';
+    case 'senior_high':
+    case 'unknown':
+    default:
+      return 'SENIOR HIGH';
+  }
+}
+
+export function inferDiplomaTitle(
+  levelOrStatus: string | EducationLevelKey,
+  hasInstitution = true
+): string {
+  if (!hasInstitution && !levelOrStatus) return '';
+  const l = normalizeEducationLevel(String(levelOrStatus || ''));
+  if (l === 'phd') return 'DOCTORAL DEGREE';
+  if (l === 'master') return 'MASTER DEGREE';
+  if (l === 'bachelor') return 'BACHELOR DEGREE';
+  if (l === 'diploma') return 'DIPLOMA CERTIFICATE';
+  if (l === 'junior_high') return 'JUNIOR HIGH DIPLOMA';
+  if (l === 'senior_high') return 'HIGH SCHOOL DIPLOMA';
+  const raw = String(levelOrStatus || '').trim().toUpperCase();
+  if (raw.includes('PHD') || raw.includes('DOCTOR')) return 'DOCTORAL DEGREE';
+  if (raw.includes('MASTER')) return 'MASTER DEGREE';
+  if (raw.includes('BACHELOR') || raw.includes('HONOUR') || raw.includes('HONOR')) {
+    return 'BACHELOR DEGREE';
+  }
+  if (raw.includes('DIPLOMA')) return 'DIPLOMA CERTIFICATE';
+  if (raw.includes('JUNIOR')) return 'JUNIOR HIGH DIPLOMA';
+  return hasInstitution ? 'HIGH SCHOOL DIPLOMA' : '';
+}
+
 export function normalizeEducationLevel(rawLevel: string): EducationLevelKey {
   const l = stripDiacritics(rawLevel).trim().toLowerCase();
   if (!l) return 'unknown';
+
+  if (l.includes('phd') || l.includes('ph.d') || /\bdoctor(?:ate|al)?\b/.test(l)) {
+    return 'phd';
+  }
+
+  if (
+    l.includes('master') ||
+    l.includes('postgraduate') ||
+    /\bm\.?sc\b/.test(l) ||
+    /\bm\.?a\.?\b/.test(l) && /\b(m\.a|degree|art|arts|postgraduate)\b/.test(l) ||
+    /\bmba\b/.test(l) ||
+    l.includes('m.b.a') ||
+    /\bm\.?eng\b/.test(l) ||
+    /\bm\.?com\b/.test(l) ||
+    /\bll\.?m\b/.test(l) ||
+    /\bm\.?ed\b/.test(l) ||
+    l.includes('mphil') ||
+    l.includes('m.phil') ||
+    l.includes('graduate degree')
+  ) {
+    return 'master';
+  }
+
+  if (
+    l.includes('bachelor') ||
+    l.includes('undergraduate') ||
+    l.includes('honours') ||
+    l.includes('honors') ||
+    /\bhonour\b/.test(l) ||
+    /\bb\.?sc\b/.test(l) ||
+    /\bb\.?a\b/.test(l) ||
+    /\bb\.?eng\b/.test(l) ||
+    /\bb\.?b\.?a\b/.test(l) ||
+    /\bb\.?com\b/.test(l) ||
+    /\bb\.?tech\b/.test(l) ||
+    /\bll\.?b\b/.test(l) ||
+    /\bmbbs\b/.test(l) ||
+    /\bb\.?ed\b/.test(l) ||
+    /\bb\.?arch\b/.test(l) ||
+    l.includes('licence')
+  ) {
+    return 'bachelor';
+  }
+
   if (
     l.includes('junior') ||
     l.includes('lower secondary') ||
     l.includes('middle school') ||
     l.includes('grade 9') ||
+    l.includes('grade 10') ||
+    l.includes('class 9') ||
+    l.includes('class 10') ||
+    /\b9th\b/.test(l) ||
+    /\b10th\b/.test(l) ||
     l.includes('bepc') ||
-    l.includes('bfem')
+    l.includes('bfem') ||
+    l.includes('brevet') ||
+    l.includes('matric') ||
+    l.includes('o-level') ||
+    l.includes('o level') ||
+    l.includes('ordinary level') ||
+    l.includes('igcse') ||
+    l.includes('gcse') ||
+    l.includes('s.s.c') ||
+    /\bssc\b/.test(l) ||
+    (l.includes('secondary school certificate') && !l.includes('higher secondary'))
   ) {
     return 'junior_high';
   }
+
   if (
     l.includes('senior') ||
     l.includes('high school') ||
     l.includes('upper secondary') ||
     l.includes('higher secondary') ||
+    l.includes('11th') ||
     l.includes('12th') ||
+    l.includes('grade 11') ||
     l.includes('grade 12') ||
+    l.includes('class 11') ||
     l.includes('class 12') ||
+    l.includes('class xi') ||
     l.includes('class xii') ||
     l.includes('terminale') ||
     l.includes('lycee') ||
-    l.includes('hsc') ||
+    l.includes('h.s.c') ||
+    /\bhsc\b/.test(l) ||
     l.includes('wassce') ||
     l.includes('waec') ||
     l.includes('ssce') ||
@@ -443,42 +564,30 @@ export function normalizeEducationLevel(rawLevel: string): EducationLevelKey {
     l.includes('tawjihi') ||
     l.includes('a-level') ||
     l.includes('a level') ||
+    l.includes('as-level') ||
+    l.includes('as level') ||
+    l.includes('advanced subsidiary') ||
+    l.includes('advanced level') ||
+    /\bgce\s*a\b/.test(l) ||
+    /\bial\b/.test(l) ||
+    l.includes('intermediate') ||
+    /\bfsc\b/.test(l) ||
     l.includes('baccalaur') ||
     l.includes('secondary')
   ) {
     return 'senior_high';
   }
+
   if (
     l.includes('diploma') ||
     l.includes('polytechnic') ||
     l.includes('associate') ||
-    l.includes('vocational')
+    l.includes('vocational') ||
+    /\bhnd\b/.test(l)
   ) {
     return 'diploma';
   }
-  if (l.includes('phd') || l.includes('ph.d') || l.includes('doctor')) {
-    return 'phd';
-  }
-  if (
-    l.includes('bachelor') ||
-    l.includes('undergraduate') ||
-    l.includes('bsc') ||
-    l.includes('b.a') ||
-    l.includes('b.eng') ||
-    l.includes('licence') ||
-    l.includes('honours')
-  ) {
-    return 'bachelor';
-  }
-  if (
-    l.includes('master') ||
-    l.includes('postgraduate') ||
-    l.includes('msc') ||
-    l.includes('m.a') ||
-    l.includes('mphil')
-  ) {
-    return 'master';
-  }
+
   return 'unknown';
 }
 
@@ -533,13 +642,17 @@ export function buildAcademicCalendarDuration(params: {
   durationYears: number;
   startMonth: number;
   endMonth: number;
+  calendarOptions?: CalendarNormalizationOptions;
 }): {
   startIso: string;
   endIso: string;
   duration: string;
   precedingEndYear: number;
 } | null {
-  const normalizedEnd = normalizeFlexibleCompletionDate(params.completionDateIso);
+  const normalizedEnd = normalizeFlexibleCompletionDate(
+    params.completionDateIso,
+    params.calendarOptions
+  );
   if (!normalizedEnd || params.durationYears <= 0 || params.durationYears > 12) return null;
 
   const endYear = Number(normalizedEnd.slice(0, 4));
@@ -597,7 +710,7 @@ export function buildFallbackAddressFromBirthplace(
 /**
  * Parses Senior High duration and derives aligned Junior High row
  * using the country's Scholaro duration & academic start/end months.
- * For High School certificates/transcripts, Junior High shares the Senior High school name if none is separate.
+ * Never fabricates a Subject/Major if none was printed on the student's documents.
  */
 export function computeJuniorHighFromSenior(params: {
   seniorSchool: string;
@@ -634,20 +747,11 @@ export function computeJuniorHighFromSenior(params: {
     normalizedLvl === 'diploma' ||
     normalizedLvl === 'unknown';
 
-  const statusLabel =
-    normalizedLvl === 'bachelor'
-      ? 'BACHELOR'
-      : normalizedLvl === 'master'
-      ? 'MASTER'
-      : normalizedLvl === 'phd'
-      ? 'PHD'
-      : 'SENIOR HIGH';
+  const statusLabel = educationLevelDisplayLabel(normalizedLvl);
 
   const seniorSchool = params.seniorSchool.trim().toUpperCase();
   const seniorDuration = params.seniorDuration.trim().toUpperCase();
-  const rawSeniorMajor = params.seniorMajor.trim().toUpperCase();
-  const seniorMajor =
-    rawSeniorMajor || (isHighSchoolOrDiploma && seniorSchool ? 'GENERAL HIGH' : '');
+  const seniorMajor = params.seniorMajor.trim().toUpperCase();
 
   let juniorSchool = (params.juniorSchool || '').trim().toUpperCase();
   let juniorDuration = (params.juniorDuration || '').trim().toUpperCase();
@@ -659,9 +763,10 @@ export function computeJuniorHighFromSenior(params: {
     }
 
     if (!juniorDuration && seniorDuration) {
-      const dates = seniorDuration.match(/\d{4}-\d{2}-\d{2}/g);
-      const seniorStart = dates?.[0] || null;
-      const seniorEnd = dates?.[1] || null;
+      const exactDates = seniorDuration.match(/\d{4}-\d{2}-\d{2}/g);
+      const flexDates = seniorDuration.match(/\d{4}(?:-\d{2}(?:-\d{2})?)?/g);
+      const seniorStart = exactDates?.[0] || flexDates?.[0] || null;
+      const seniorEnd = exactDates?.[1] || flexDates?.[1] || null;
       if (seniorStart) {
         const juniorYears =
           params.juniorYearsOverride ||
@@ -676,7 +781,6 @@ export function computeJuniorHighFromSenior(params: {
           ? juniorEndYear - juniorYears
           : juniorEndYear - juniorYears + 1;
 
-        // If seniorDuration follows academic month-aligned format or calendar override is provided
         if (seniorEnd) {
           const jStart = `${String(juniorStartYear).padStart(4, '0')}-${pad2(startMonth)}-01`;
           const jEnd = `${String(juniorEndYear).padStart(4, '0')}-${pad2(endMonth)}-${pad2(
@@ -692,8 +796,8 @@ export function computeJuniorHighFromSenior(params: {
       }
     }
 
-    if (!juniorMajor) {
-      juniorMajor = seniorMajor || 'GENERAL HIGH';
+    if (!juniorMajor && seniorMajor) {
+      juniorMajor = seniorMajor;
     }
   }
 
@@ -714,13 +818,19 @@ export function computeJuniorHighFromSenior(params: {
 }
 
 export function normalizeFlexibleCompletionDate(
-  raw: string | null | undefined
+  raw: string | null | undefined,
+  options?: CalendarNormalizationOptions
 ): string | null {
   if (!raw) return null;
-  const exact = normalizeIsoDate(raw);
+  const exact = normalizeIsoDate(raw, options);
   if (exact) return exact;
 
   const trimmed = raw.trim();
+  const calRes = normalizeAnyCalendarDate(trimmed, { dateRole: 'end', ...options });
+  if (calRes.isoDate) return calRes.isoDate;
+  if (calRes.yearMonth) return `${calRes.yearMonth}-01`;
+  if (calRes.yearOnly) return `${calRes.yearOnly}-06-30`;
+
   const ym = /^(\d{4})[-/.](\d{1,2})$/.exec(trimmed);
   if (ym) {
     const y = Number(ym[1]);
@@ -761,13 +871,14 @@ export function subtractYearsIso(endIsoDate: string, years: number): string | nu
 export function formatDurationString(
   explicitStart: string | null | undefined,
   explicitEnd: string | null | undefined,
-  durationYears: number | null
+  durationYears: number | null,
+  options?: CalendarNormalizationOptions
 ): {
   duration: string | null;
   calculated: boolean;
 } {
-  const startIso = normalizeIsoDate(explicitStart);
-  const endIso = normalizeFlexibleCompletionDate(explicitEnd);
+  const startIso = normalizeIsoDate(explicitStart, options ? { ...options, dateRole: 'start' } : undefined);
+  const endIso = normalizeFlexibleCompletionDate(explicitEnd, options);
 
   if (startIso && endIso) {
     return { duration: `${startIso} to ${endIso}`, calculated: false };
@@ -866,8 +977,8 @@ NOTE: <1 concise sentence mentioning Scholaro duration and school calendar month
   const candidates = Array.from(
     new Set([
       ...(process.env.LLM_MODEL ? [process.env.LLM_MODEL] : []),
+      'gemini-3.5-flash-lite',
       'gemini-4-hydrogen',
-      'gemini-3.1-flash-lite',
     ])
   );
 

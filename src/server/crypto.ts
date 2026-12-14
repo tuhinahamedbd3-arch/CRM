@@ -102,3 +102,63 @@ export function verifyExtensionToken(token: string): ExtensionTokenPayload | nul
     return null;
   }
 }
+
+export interface PortfolioSyncKeyPayload {
+  studentId: number;
+  uid: string;
+  email: string;
+  scope: 'portfolio_sync';
+  exp: number;
+}
+
+export function signPortfolioSyncKey(
+  payload: Omit<PortfolioSyncKeyPayload, 'exp' | 'scope'>,
+  ttlSeconds = 90 * 24 * 3600
+): string {
+  const fullPayload: PortfolioSyncKeyPayload = {
+    ...payload,
+    scope: 'portfolio_sync',
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+  };
+  const encoded = Buffer.from(JSON.stringify(fullPayload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getMasterKey())
+    .update(`portfolio:${encoded}`)
+    .digest('base64url');
+  return `pk_${encoded}.${sig}`;
+}
+
+export function verifyPortfolioSyncKey(token: string): PortfolioSyncKeyPayload | null {
+  if (!token || !token.startsWith('pk_')) return null;
+  const raw = token.slice(3).trim();
+  const dotIdx = raw.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const encoded = raw.slice(0, dotIdx);
+  const sig = raw.slice(dotIdx + 1);
+  const expectedSig = crypto
+    .createHmac('sha256', getMasterKey())
+    .update(`portfolio:${encoded}`)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as PortfolioSyncKeyPayload;
+    if (parsed.scope !== 'portfolio_sync') return null;
+    if (typeof parsed.studentId !== 'number' || !Number.isInteger(parsed.studentId) || parsed.studentId <= 0) {
+      return null;
+    }
+    if (typeof parsed.exp !== 'number' || parsed.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+

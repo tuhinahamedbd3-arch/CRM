@@ -11,7 +11,12 @@ export interface StoredFileObject {
 }
 
 export interface IFileStorage {
-  putObject(buffer: Buffer, originalName: string, prefix?: string): Promise<StoredFileObject>;
+  putObject(
+    buffer: Buffer,
+    originalName: string,
+    prefix?: string,
+    options?: { backgroundDbSync?: boolean }
+  ): Promise<StoredFileObject>;
   getObject(storageKey: string): Promise<Buffer>;
   deleteObject(storageKey: string): Promise<void>;
 }
@@ -43,7 +48,12 @@ export class LocalDiskStorage implements IFileStorage {
     await fs.writeFile(targetPath, buffer);
   }
 
-  async putObject(buffer: Buffer, originalName: string, prefix = 'scans'): Promise<StoredFileObject> {
+  async putObject(
+    buffer: Buffer,
+    originalName: string,
+    prefix = 'scans',
+    _options?: { backgroundDbSync?: boolean }
+  ): Promise<StoredFileObject> {
     const safeExt = path
       .extname(originalName)
       .toLowerCase()
@@ -96,34 +106,119 @@ export class LocalDiskStorage implements IFileStorage {
   }
 }
 
+const TRANSIENT_PG_CODES = new Set([
+  '08000',
+  '08003',
+  '08006',
+  '57P01',
+  '57P02',
+  '57P03',
+  '53300',
+  '40001',
+]);
+
+function isTransientDbError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const anyErr = err as { code?: string; message?: string; cause?: unknown };
+  if (anyErr.code && TRANSIENT_PG_CODES.has(anyErr.code)) return true;
+  const msg = String(anyErr.message || '').toLowerCase();
+  if (
+    msg.includes('connection terminated') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('epipe') ||
+    msg.includes('timeout exceeded') ||
+    msg.includes('too many clients') ||
+    msg.includes('cannot acquire')
+  ) {
+    return true;
+  }
+  if (anyErr.cause && anyErr.cause !== err) {
+    return isTransientDbError(anyErr.cause);
+  }
+  return false;
+}
+
 export class PersistentDbStorage implements IFileStorage {
   private readonly local = new LocalDiskStorage();
+  private activeDbWrites = 0;
+  private readonly dbWriteWaiters: Array<() => void> = [];
+  private readonly maxConcurrentDbWrites = 2;
 
   private isDbConfigured(): boolean {
     return Boolean(process.env.SQL_HOST && process.env.SQL_DB_NAME);
   }
 
-  async putObject(buffer: Buffer, originalName: string, prefix = 'scans'): Promise<StoredFileObject> {
+  private async runWithDbWriteSlot<T>(task: () => Promise<T>): Promise<T> {
+    if (this.activeDbWrites >= this.maxConcurrentDbWrites) {
+      await new Promise<void>((resolve) => {
+        this.dbWriteWaiters.push(resolve);
+      });
+    }
+    this.activeDbWrites += 1;
+    try {
+      return await task();
+    } finally {
+      this.activeDbWrites = Math.max(0, this.activeDbWrites - 1);
+      const next = this.dbWriteWaiters.shift();
+      if (next) next();
+    }
+  }
+
+  private async writeRowToDb(storageKey: string, buffer: Buffer, sizeBytes: number): Promise<void> {
+    const b64 = buffer.toString('base64');
+    const maxAttempts = 3;
+
+    await this.runWithDbWriteSlot(async () => {
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          await db
+            .insert(storedFiles)
+            .values({
+              storageKey,
+              dataBase64: b64,
+              sizeBytes,
+            })
+            .onConflictDoUpdate({
+              target: storedFiles.storageKey,
+              set: {
+                dataBase64: b64,
+                sizeBytes,
+              },
+            });
+          return;
+        } catch (err) {
+          if (attempt < maxAttempts && isTransientDbError(err)) {
+            await new Promise((r) => setTimeout(r, 400 * attempt));
+            continue;
+          }
+          console.warn('Persistent file DB write warning:', err);
+          return;
+        }
+      }
+    });
+  }
+
+  async putObject(
+    buffer: Buffer,
+    originalName: string,
+    prefix = 'scans',
+    options?: { backgroundDbSync?: boolean }
+  ): Promise<StoredFileObject> {
     const stored = await this.local.putObject(buffer, originalName, prefix);
     if (this.isDbConfigured()) {
-      try {
-        const b64 = buffer.toString('base64');
-        await db
-          .insert(storedFiles)
-          .values({
-            storageKey: stored.storageKey,
-            dataBase64: b64,
-            sizeBytes: stored.sizeBytes,
-          })
-          .onConflictDoUpdate({
-            target: storedFiles.storageKey,
-            set: {
-              dataBase64: b64,
-              sizeBytes: stored.sizeBytes,
-            },
-          });
-      } catch (err) {
-        console.warn('Persistent file DB write warning:', err);
+      const dbWrite = this.writeRowToDb(stored.storageKey, buffer, stored.sizeBytes);
+      if (options?.backgroundDbSync) {
+        void dbWrite;
+      } else {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          dbWrite,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 4000);
+          }),
+        ]);
+        if (timer) clearTimeout(timer);
       }
     }
     return stored;

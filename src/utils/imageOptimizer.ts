@@ -13,8 +13,8 @@ export async function optimizeDocumentFile(file: File): Promise<File> {
     return file;
   }
 
-  // Skip resizing tiny images under 180 KB
-  if (file.size < 180 * 1024) {
+  // Skip resizing tiny images under 120 KB
+  if (file.size < 120 * 1024) {
     return file;
   }
 
@@ -24,7 +24,7 @@ export async function optimizeDocumentFile(file: File): Promise<File> {
 
     img.onload = () => {
       URL.revokeObjectURL(url);
-      const maxEdge = 1200;
+      const maxEdge = 1280;
       const longest = Math.max(img.width, img.height);
       const scale = longest > maxEdge ? maxEdge / longest : 1;
       const targetW = Math.max(1, Math.round(img.width * scale));
@@ -55,7 +55,7 @@ export async function optimizeDocumentFile(file: File): Promise<File> {
           );
         },
         'image/jpeg',
-        0.75
+        0.78
       );
     };
 

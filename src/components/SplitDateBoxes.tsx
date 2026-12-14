@@ -4,6 +4,7 @@ import {
   formatStudyDurationFromParts,
   parseIsoDateParts,
   parseStudyDurationParts,
+  toAsciiDigits,
   type SplitDateParts,
 } from '../utils/dateParts';
 
@@ -12,6 +13,7 @@ interface SplitDateBoxesProps {
   onChange: (nextIso: string) => void;
   ariaLabelPrefix?: string;
   compact?: boolean;
+  highlightMissing?: boolean;
 }
 
 export function SplitDateBoxes({
@@ -19,6 +21,7 @@ export function SplitDateBoxes({
   onChange,
   ariaLabelPrefix = 'Date',
   compact = false,
+  highlightMissing = false,
 }: SplitDateBoxesProps) {
   const [draft, setDraft] = useState<SplitDateParts>(() => parseIsoDateParts(value));
   const lastEmittedRef = useRef<string>(value || '');
@@ -48,21 +51,34 @@ export function SplitDateBoxes({
     onChange(canonical);
   }
 
-  function handlePaste(e: React.ClipboardEvent<HTMLInputElement>) {
-    const pasted = e.clipboardData.getData('text').trim();
-    if (/[-/.]/.test(pasted) || /^\d{8}$/.test(pasted)) {
-      const parsed = parseIsoDateParts(pasted);
+  function handlePaste(
+    e: React.ClipboardEvent<HTMLInputElement>,
+    field: 'year' | 'month' | 'day'
+  ) {
+    const rawPasted = toAsciiDigits(e.clipboardData.getData('text')).trim();
+    if (/[-/.]/.test(rawPasted) || /^\d{8}$/.test(rawPasted)) {
+      const parsed = parseIsoDateParts(rawPasted);
       if (parsed.year || parsed.month || parsed.day) {
         e.preventDefault();
         commitParts(parsed, true);
+        return;
       }
+    }
+    const digitsOnly = rawPasted.replace(/\D/g, '');
+    if (field === 'year' && digitsOnly.length > 0) {
+      e.preventDefault();
+      commitParts({ ...draft, year: digitsOnly.slice(0, 4) }, false);
     }
   }
 
-  const boxWidthYear = compact ? 'w-[54px]' : 'w-[68px]';
-  const boxWidthSmall = compact ? 'w-[40px]' : 'w-[50px]';
+  const boxWidthYear = compact ? 'w-[68px] min-w-[68px]' : 'w-[84px] min-w-[84px]';
+  const boxWidthSmall = compact ? 'w-[44px] min-w-[44px]' : 'w-[54px] min-w-[54px]';
   const inputBase =
-    'font-mono-tabular rounded-lg border border-[#141414]/25 bg-white text-center font-semibold text-[#141414] transition focus:border-[#141414] focus:bg-[#FEF9D7] focus:outline-none dark:border-[#FF8EB4]/30 dark:bg-[#190C14] dark:text-[#FFF0F6] dark:focus:border-[#EFE94E] dark:focus:bg-[#2A1421]';
+    'font-mono-tabular tabular-nums rounded-xl text-center font-semibold text-[#1E293B] focus:ring-2 focus:ring-[#2563EB]/30 focus:outline-none dark:text-[#FFF0F6] dark:focus:ring-[#EFE94E]/40';
+  const boxTone = (part: string) =>
+    highlightMissing && !part.trim()
+      ? 'border-2 border-red-400/90 bg-red-50/75 placeholder:text-red-500/70 dark:border-red-500/80 dark:bg-red-950/35'
+      : 'neu-inset';
   const inputSize = compact ? 'px-1.5 py-1 text-xs' : 'px-2 py-1.5 text-sm';
   const subLabelCls = compact
     ? 'block text-center text-[9px] font-semibold tracking-wide text-[#5C3A4A] dark:text-[#E3AFC6]'
@@ -76,22 +92,30 @@ export function SplitDateBoxes({
           ref={yearRef}
           type="text"
           inputMode="numeric"
-          maxLength={4}
+          autoComplete="off"
           value={draft.year}
           aria-label={`${ariaLabelPrefix} Year (YYYY)`}
           placeholder="YYYY"
-          onPaste={handlePaste}
+          onPaste={(e) => handlePaste(e, 'year')}
+          onKeyDown={(e) => {
+            if (e.key === '-' || e.key === '/' || e.key === '.') {
+              e.preventDefault();
+              monthRef.current?.focus();
+              monthRef.current?.select();
+            }
+          }}
           onChange={(e) => {
-            const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+            const prevYear = draft.year;
+            const digits = toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 4);
             const next = { ...draft, year: digits };
             commitParts(next, false);
-            if (digits.length === 4) {
+            if (!next.month && prevYear.length < 4 && digits.length === 4) {
               monthRef.current?.focus();
               monthRef.current?.select();
             }
           }}
           onBlur={() => commitParts(draft, true)}
-          className={`${inputBase} ${inputSize} ${boxWidthYear}`}
+          className={`${inputBase} ${boxTone(draft.year)} ${inputSize} ${boxWidthYear}`}
         />
       </div>
 
@@ -105,25 +129,35 @@ export function SplitDateBoxes({
           ref={monthRef}
           type="text"
           inputMode="numeric"
-          maxLength={2}
+          autoComplete="off"
           value={draft.month}
           aria-label={`${ariaLabelPrefix} Month (MM)`}
           placeholder="MM"
-          onPaste={handlePaste}
+          onPaste={(e) => handlePaste(e, 'month')}
+          onKeyDown={(e) => {
+            if (e.key === '-' || e.key === '/' || e.key === '.') {
+              e.preventDefault();
+              dayRef.current?.focus();
+              dayRef.current?.select();
+            } else if (e.key === 'Backspace' && !draft.month) {
+              yearRef.current?.focus();
+            }
+          }}
           onChange={(e) => {
-            let digits = e.target.value.replace(/\D/g, '').slice(0, 2);
+            const prevMonth = draft.month;
+            let digits = toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 2);
             if (digits.length === 2 && Number(digits) > 12) {
               digits = '12';
             }
             const next = { ...draft, month: digits };
             commitParts(next, false);
-            if (digits.length === 2) {
+            if (!next.day && prevMonth.length < 2 && digits.length === 2) {
               dayRef.current?.focus();
               dayRef.current?.select();
             }
           }}
           onBlur={() => commitParts(draft, true)}
-          className={`${inputBase} ${inputSize} ${boxWidthSmall}`}
+          className={`${inputBase} ${boxTone(draft.month)} ${inputSize} ${boxWidthSmall}`}
         />
       </div>
 
@@ -137,13 +171,18 @@ export function SplitDateBoxes({
           ref={dayRef}
           type="text"
           inputMode="numeric"
-          maxLength={2}
+          autoComplete="off"
           value={draft.day}
           aria-label={`${ariaLabelPrefix} Day (DD)`}
           placeholder="DD"
-          onPaste={handlePaste}
+          onPaste={(e) => handlePaste(e, 'day')}
+          onKeyDown={(e) => {
+            if (e.key === 'Backspace' && !draft.day) {
+              monthRef.current?.focus();
+            }
+          }}
           onChange={(e) => {
-            let digits = e.target.value.replace(/\D/g, '').slice(0, 2);
+            let digits = toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 2);
             if (digits.length === 2 && Number(digits) > 31) {
               digits = '31';
             }
@@ -151,7 +190,7 @@ export function SplitDateBoxes({
             commitParts(next, false);
           }}
           onBlur={() => commitParts(draft, true)}
-          className={`${inputBase} ${inputSize} ${boxWidthSmall}`}
+          className={`${inputBase} ${boxTone(draft.day)} ${inputSize} ${boxWidthSmall}`}
         />
       </div>
     </div>
@@ -162,12 +201,14 @@ interface SplitDurationBoxesProps {
   value: string;
   onChange: (nextDuration: string) => void;
   ariaLabelPrefix?: string;
+  highlightMissing?: boolean;
 }
 
 export function SplitDurationBoxes({
   value,
   onChange,
   ariaLabelPrefix = 'Study Duration',
+  highlightMissing = false,
 }: SplitDurationBoxesProps) {
   const { start, end } = parseStudyDurationParts(value);
 
@@ -175,6 +216,7 @@ export function SplitDurationBoxes({
     <div className="flex flex-wrap items-end gap-2">
       <SplitDateBoxes
         compact
+        highlightMissing={highlightMissing}
         value={start}
         ariaLabelPrefix={`${ariaLabelPrefix} Start`}
         onChange={(nextStart) => onChange(formatStudyDurationFromParts(nextStart, end))}
@@ -184,6 +226,7 @@ export function SplitDurationBoxes({
       </span>
       <SplitDateBoxes
         compact
+        highlightMissing={highlightMissing}
         value={end}
         ariaLabelPrefix={`${ariaLabelPrefix} End`}
         onChange={(nextEnd) => onChange(formatStudyDurationFromParts(start, nextEnd))}

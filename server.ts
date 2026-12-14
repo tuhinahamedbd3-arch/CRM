@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
-import { asc, desc, eq, ilike, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import JSZip from 'jszip';
@@ -15,8 +15,11 @@ import { db } from './src/db/index.ts';
 import {
   applications,
   auditLogs,
+  crmSettings,
   educationDurationCache,
   majors,
+  scanJobs,
+  storedFiles,
   studentDocuments,
   students,
   universities,
@@ -34,6 +37,9 @@ import {
   decryptSecret,
   encryptSecret,
   signExtensionToken,
+  signPortfolioSyncKey,
+  verifyExtensionToken,
+  verifyPortfolioSyncKey,
 } from './src/server/crypto.ts';
 import {
   extractInlineCredentialsFromText,
@@ -42,6 +48,10 @@ import {
   sanitizePortalUrl,
   type ParsedUniversityAccount,
 } from './src/server/excelUniversityParser.ts';
+import {
+  fetchAndParseExcelUrl,
+  parseExcelStatusSummary,
+} from './src/server/excelStatusParser.ts';
 import {
   buildFallbackAddressFromBirthplace,
   computeJuniorHighFromSenior,
@@ -55,9 +65,13 @@ import {
 import { generateAutofillExtensionZip } from './src/server/extensionBuilder.ts';
 import {
   deriveCountryCode,
+  deriveNativeLanguage,
+  derivePortalAccountPassword,
+  deriveSeniorHighSummary,
   deriveUniversityShortCode,
   mapPortalFieldsWithAI,
   type ExtensionPortalFieldInput,
+  type PortalPageIntent,
 } from './src/server/extensionFieldMapper.ts';
 import { normalizePhoneValue } from './src/server/fieldResolutionEngine.ts';
 import {
@@ -106,6 +120,7 @@ import {
 } from './src/server/runtimeConfig.ts';
 import type { CrmControlConfig, OfflineFormSlot } from './src/types/crm.ts';
 import { fileStorage, guetTempStorage } from './src/server/storage.ts';
+import { generateCachedThumbnail } from './src/server/thumbnail.ts';
 import {
   extractEmailFromTextFilename,
   isChineseStudyCertificateFilename,
@@ -118,6 +133,7 @@ import {
   pickBestStudentPhotoDoc,
 } from './src/utils/docClassifier.ts';
 import {
+  diffCalendarDaysIso,
   evaluateDocumentValidity,
   getTodayIsoDate,
   normalizeChineseStudyCertificateRecord,
@@ -133,8 +149,13 @@ import {
   type ChineseVisaRecord,
   type ComplianceDocKind,
   type CscaScoreReportRecord,
+  type DashboardExcelSummary,
+  type DashboardExpiringAlert,
+  type DashboardIncompleteStudent,
+  type DashboardStatusCounts,
   type DocumentType,
   type DocumentValidityRecord,
+  type DuplicateStudentMatch,
   type EducationHistoryRow,
   type EnglishProficiencyRecord,
   type FamilyMemberRow,
@@ -143,6 +164,7 @@ import {
   type RefereeProfile,
   type ResolvedFieldsMap,
   type StudentInChinaStatus,
+  type StudentReadinessSummary,
 } from './src/types/crm.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -477,6 +499,8 @@ const CreateStudentSchema = z.object({
   portalUrl: z.string().trim().max(500).optional().default(''),
   portalUsername: z.string().trim().max(255).optional().default(''),
   portalPassword: z.string().max(255).optional().default(''),
+  allowDuplicate: z.boolean().optional().default(false),
+  mergeStudentId: z.number().int().positive().optional(),
 });
 
 const UpdateStudentSchema = z.object({
@@ -526,6 +550,17 @@ const UpdateStudentSchema = z.object({
   photoStorageKey: z.string().max(400).optional(),
 });
 
+const APPLICATION_STATUS_ZOD = z.enum([
+  'Draft',
+  'Applied',
+  'Submitted',
+  'Pre admission',
+  'Admission letter',
+  'Admission+jw',
+  'Offer',
+  'Rejected',
+]);
+
 const CreateApplicationSchema = z.object({
   universityId: z.number().int().positive().optional(),
   newUniversityName: z.string().trim().min(1).max(200).optional(),
@@ -534,11 +569,11 @@ const CreateApplicationSchema = z.object({
   portalUrl: z.string().trim().max(500).optional().default(''),
   portalUsername: z.string().trim().max(255).optional().default(''),
   portalPassword: z.string().max(255).optional().default(''),
-  status: z.enum(['Draft', 'Applied', 'Offer', 'Rejected']).default('Draft'),
+  status: APPLICATION_STATUS_ZOD.default('Draft'),
 });
 
 const UpdateApplicationSchema = z.object({
-  status: z.enum(['Draft', 'Applied', 'Offer', 'Rejected']).optional(),
+  status: APPLICATION_STATUS_ZOD.optional(),
   universityId: z.number().int().positive().optional(),
   majorId: z.number().int().positive().optional(),
   portalUrl: z.string().trim().max(500).optional(),
@@ -712,24 +747,13 @@ function buildPortfolioProfileFromStudent(
 
   let educationHistory: EducationHistoryRow[];
   if (Array.isArray(stored.educationHistory) && stored.educationHistory.length > 0) {
-    const senior = stored.educationHistory[0] || defaultSenior;
-    const junior = stored.educationHistory[1] || defaultJunior;
-    educationHistory = [
-      {
-        universityName: senior.universityName ?? defaultSenior.universityName,
-        studyDuration: senior.studyDuration ?? defaultSenior.studyDuration,
-        major: senior.major ?? defaultSenior.major,
-        educationStatus: senior.educationStatus || 'SENIOR HIGH',
-        diplomaReceived: senior.diplomaReceived || '',
-      },
-      {
-        universityName: junior.universityName ?? '',
-        studyDuration: junior.studyDuration ?? '',
-        major: junior.major ?? '',
-        educationStatus: junior.educationStatus || 'JUNIOR HIGH',
-        diplomaReceived: junior.diplomaReceived || '',
-      },
-    ];
+    educationHistory = stored.educationHistory.map((row, idx) => ({
+      universityName: row.universityName ?? (idx === 0 ? defaultSenior.universityName : ''),
+      studyDuration: row.studyDuration ?? (idx === 0 ? defaultSenior.studyDuration : ''),
+      major: row.major ?? (idx === 0 ? defaultSenior.major : ''),
+      educationStatus: row.educationStatus || (idx === stored.educationHistory!.length - 1 && idx > 0 ? 'JUNIOR HIGH' : 'SENIOR HIGH'),
+      diplomaReceived: row.diplomaReceived || '',
+    }));
   } else {
     educationHistory = [defaultSenior, defaultJunior];
   }
@@ -817,43 +841,76 @@ function buildPortfolioProfileFromStudent(
     familyMembers = [defaultFather, defaultMother];
   }
 
-  const rawSenior = educationHistory[0] || defaultSenior;
-  const rawJunior = educationHistory[1] || defaultJunior;
-  const cascaded = computeJuniorHighFromSenior({
-    seniorSchool: rawSenior.universityName,
-    seniorDuration: rawSenior.studyDuration,
-    seniorMajor: rawSenior.major,
-    seniorStatus: rawSenior.educationStatus,
-    juniorSchool: rawJunior.universityName,
-    juniorDuration: rawJunior.studyDuration,
-    juniorMajor: rawJunior.major,
-    eduLevel: s.educationLevel || rawSenior.educationStatus || 'senior_high',
-    countryOrNationality: normalizedCountry || s.nationality || 'international',
-  });
-
   const inferDiploma = (eduStatus: string, fallbackSchool: string) => {
     const st = (eduStatus || '').toUpperCase();
     if (!fallbackSchool && !st) return '';
-    if (st.includes('BACHELOR')) return 'BACHELOR DEGREE';
-    if (st.includes('MASTER')) return 'MASTER DEGREE';
     if (st.includes('PHD') || st.includes('DOCTOR')) return 'DOCTORAL DEGREE';
+    if (st.includes('MASTER')) return 'MASTER DEGREE';
+    if (st.includes('BACHELOR') || st.includes('HONOUR')) return 'BACHELOR DEGREE';
     if (st.includes('DIPLOMA')) return 'DIPLOMA CERTIFICATE';
     if (st.includes('JUNIOR')) return 'JUNIOR HIGH DIPLOMA';
     return 'HIGH SCHOOL DIPLOMA';
   };
 
-  const seniorRowWithDiploma: EducationHistoryRow = {
-    ...cascaded.seniorRow,
+  const seniorIdx = educationHistory.findIndex((r) => {
+    const lvl = normalizeEducationLevel(r.educationStatus || '');
+    return lvl === 'senior_high' || lvl === 'diploma';
+  });
+  const juniorIdx = educationHistory.findIndex(
+    (r) => normalizeEducationLevel(r.educationStatus || '') === 'junior_high'
+  );
+
+  let normalizedEducationHistory: EducationHistoryRow[] = educationHistory.map((row) => ({
+    ...row,
     diplomaReceived:
-      rawSenior.diplomaReceived ||
-      inferDiploma(cascaded.seniorRow.educationStatus, cascaded.seniorRow.universityName),
-  };
-  const juniorRowWithDiploma: EducationHistoryRow = {
-    ...cascaded.juniorRow,
-    diplomaReceived:
-      rawJunior.diplomaReceived ||
-      inferDiploma(cascaded.juniorRow.educationStatus, cascaded.juniorRow.universityName),
-  };
+      row.diplomaReceived || inferDiploma(row.educationStatus, row.universityName),
+  }));
+
+  if (seniorIdx >= 0 || educationHistory.length <= 2) {
+    const rawSenior =
+      seniorIdx >= 0 ? educationHistory[seniorIdx] : educationHistory[0] || defaultSenior;
+    const rawJunior =
+      juniorIdx >= 0 ? educationHistory[juniorIdx] : educationHistory[1] || defaultJunior;
+    const cascaded = computeJuniorHighFromSenior({
+      seniorSchool: rawSenior.universityName,
+      seniorDuration: rawSenior.studyDuration,
+      seniorMajor: rawSenior.major,
+      seniorStatus: rawSenior.educationStatus,
+      juniorSchool: rawJunior.universityName,
+      juniorDuration: rawJunior.studyDuration,
+      juniorMajor: rawJunior.major,
+      eduLevel: s.educationLevel || rawSenior.educationStatus || 'senior_high',
+      countryOrNationality: normalizedCountry || s.nationality || 'international',
+    });
+
+    const seniorRowWithDiploma: EducationHistoryRow = {
+      ...cascaded.seniorRow,
+      diplomaReceived:
+        rawSenior.diplomaReceived ||
+        inferDiploma(cascaded.seniorRow.educationStatus, cascaded.seniorRow.universityName),
+    };
+    const juniorRowWithDiploma: EducationHistoryRow = {
+      ...cascaded.juniorRow,
+      diplomaReceived:
+        rawJunior.diplomaReceived ||
+        inferDiploma(cascaded.juniorRow.educationStatus, cascaded.juniorRow.universityName),
+    };
+
+    if (seniorIdx > 0) {
+      normalizedEducationHistory = normalizedEducationHistory.map((row, idx) =>
+        idx === seniorIdx
+          ? seniorRowWithDiploma
+          : idx === juniorIdx
+          ? juniorRowWithDiploma
+          : row
+      );
+      if (juniorIdx < 0 && (juniorRowWithDiploma.universityName || juniorRowWithDiploma.studyDuration)) {
+        normalizedEducationHistory.push(juniorRowWithDiploma);
+      }
+    } else if (educationHistory.length <= 2) {
+      normalizedEducationHistory = [seniorRowWithDiploma, juniorRowWithDiploma];
+    }
+  }
 
   const storedRef = (stored.referee || {}) as Partial<RefereeProfile>;
   const runtimeRef = getRuntimeCrmConfig().referee;
@@ -981,7 +1038,7 @@ function buildPortfolioProfileFromStudent(
     addressProvince: stored.addressProvince || '',
     addressCity: normalizedAddressCity,
     addressZip: stored.addressZip || (fallbackAddr?.zip || ''),
-    educationHistory: [seniorRowWithDiploma, juniorRowWithDiploma],
+    educationHistory: normalizedEducationHistory,
     familyMembers,
     ...(storedWork.length > 0 ? { workExperience: storedWork } : {}),
     referee,
@@ -1021,6 +1078,314 @@ function resolveApplicationPortalDetails(
   };
 }
 
+function normalizePassportCode(raw?: string | null): string {
+  return String(raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .trim();
+}
+
+function normalizePersonNameKey(raw?: string | null): string {
+  return String(raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim();
+}
+
+async function findDuplicateStudent(params: {
+  passportNumber?: string;
+  fullName?: string;
+  dateOfBirth?: string;
+  excludeId?: number;
+}): Promise<DuplicateStudentMatch | null> {
+  const normPassport = normalizePassportCode(params.passportNumber);
+  const normName = normalizePersonNameKey(params.fullName);
+  const normDob = String(params.dateOfBirth || '').trim();
+
+  if (normPassport.length < 4 && (!normName || !normDob)) {
+    return null;
+  }
+
+  const activeRows = await db
+    .select()
+    .from(students)
+    .where(isNull(students.deletedAt))
+    .orderBy(desc(students.createdAt));
+
+  let matchedRow: typeof students.$inferSelect | undefined;
+  let matchReason: 'passport' | 'name_dob' = 'passport';
+
+  if (normPassport.length >= 4) {
+    matchedRow = activeRows.find(
+      (s) =>
+        s.id !== params.excludeId &&
+        normalizePassportCode(s.passportNumber) === normPassport
+    );
+    matchReason = 'passport';
+  }
+
+  if (!matchedRow && normName && normDob && normName !== 'UNNAMED STUDENT') {
+    matchedRow = activeRows.find(
+      (s) =>
+        s.id !== params.excludeId &&
+        normalizePersonNameKey(s.fullName) === normName &&
+        String(s.dateOfBirth || '').trim() === normDob
+    );
+    matchReason = 'name_dob';
+  }
+
+  if (!matchedRow) return null;
+
+  const primaryApp = await db
+    .select()
+    .from(applications)
+    .where(eq(applications.studentId, matchedRow.id))
+    .orderBy(desc(applications.createdAt))
+    .limit(1);
+
+  return {
+    id: matchedRow.id,
+    passportNumber: matchedRow.passportNumber || '',
+    fullName: matchedRow.fullName || 'UNNAMED STUDENT',
+    dateOfBirth: matchedRow.dateOfBirth || '',
+    nationality: matchedRow.nationality || '',
+    universityName: primaryApp[0]?.universityName || '',
+    majorName: primaryApp[0]?.majorName || '',
+    createdAt: matchedRow.createdAt.toISOString(),
+    matchReason,
+  };
+}
+
+function evaluateStudentReadinessAndAlerts(
+  s: typeof students.$inferSelect,
+  profileExt: Partial<PortfolioExtendedProfile>,
+  hasPhoto: boolean,
+  todayIso: string,
+  compCfg: CrmControlConfig['compliance']
+): {
+  readiness: StudentReadinessSummary;
+  alerts: Array<{
+    docLabel: string;
+    expiryDate: string;
+    daysRemaining: number | null;
+    status: 'expired' | 'expiring_soon';
+  }>;
+} {
+  const highSchoolName =
+    String(s.institutionName || '').trim() ||
+    String(profileExt.educationHistory?.[0]?.universityName || '').trim();
+
+  const checks: Array<[string, boolean]> = [
+    ['Passport', Boolean(s.passportNumber?.trim())],
+    ['Passport Expiry', Boolean(s.passportExpiryDate?.trim())],
+    ['DOB', Boolean(s.dateOfBirth?.trim())],
+    ['Photo', hasPhoto],
+    ['Phone', Boolean(s.phone?.trim())],
+    ['Email', Boolean(s.email?.trim())],
+    ['Father Name', Boolean(s.fatherName?.trim())],
+    ['Father DOB', Boolean(s.fatherDob?.trim())],
+    ['Mother Name', Boolean(s.motherName?.trim())],
+    ['Mother DOB', Boolean(s.motherDob?.trim())],
+    ['High School', Boolean(highSchoolName)],
+  ];
+
+  const missingLabels = checks.filter(([, ok]) => !ok).map(([label]) => label);
+  const readyCount = checks.length - missingLabels.length;
+
+  const alerts: Array<{
+    docLabel: string;
+    expiryDate: string;
+    daysRemaining: number | null;
+    status: 'expired' | 'expiring_soon';
+  }> = [];
+
+  if (s.passportExpiryDate?.trim()) {
+    const daysLeft = diffCalendarDaysIso(s.passportExpiryDate.trim(), todayIso);
+    if (daysLeft !== null && daysLeft <= 90) {
+      alerts.push({
+        docLabel: 'Passport',
+        expiryDate: s.passportExpiryDate.trim(),
+        daysRemaining: daysLeft,
+        status: daysLeft <= 0 ? 'expired' : 'expiring_soon',
+      });
+    }
+  }
+
+  if (Array.isArray(profileExt.documentValidity)) {
+    for (const rec of profileExt.documentValidity) {
+      const evaluated = evaluateDocumentValidity({
+        docKind: rec.docKind === 'non_criminal' ? 'non_criminal' : 'medical',
+        fileName: rec.fileName || '',
+        issueDate: rec.issueDate || null,
+        expiryDate: rec.expiryDate || null,
+        validityMonths: rec.validityMonths ?? null,
+        alertMonths:
+          rec.docKind === 'non_criminal'
+            ? compCfg.nonCriminalAlertMonths
+            : compCfg.medicalAlertMonths,
+        referenceDateIso: todayIso,
+      });
+      if (evaluated.status === 'expired' || evaluated.status === 'expiring_soon') {
+        alerts.push({
+          docLabel: rec.docKind === 'non_criminal' ? 'Non-Criminal' : 'Medical Report',
+          expiryDate: evaluated.expiryDate || rec.expiryDate || '',
+          daysRemaining: evaluated.daysRemaining,
+          status: evaluated.status,
+        });
+      }
+    }
+  }
+
+  return {
+    readiness: {
+      readyCount,
+      totalCount: checks.length,
+      missingLabels,
+      hasExpiredAlert: alerts.some((a) => a.status === 'expired'),
+      expiringCount: alerts.length,
+    },
+    alerts,
+  };
+}
+
+async function permanentlyPurgeStudents(studentIds: number[]): Promise<number[]> {
+  if (studentIds.length === 0) return [];
+  const foundStudents = await db
+    .select()
+    .from(students)
+    .where(inArray(students.id, studentIds));
+  if (foundStudents.length === 0) return [];
+
+  const idsToDelete = foundStudents.map((s) => s.id);
+  const docsToDelete = await db
+    .select()
+    .from(studentDocuments)
+    .where(inArray(studentDocuments.studentId, idsToDelete));
+
+  const storageKeys = new Set<string>();
+  for (const d of docsToDelete) {
+    if (d.storageKey && d.storageKey !== '__NONE__') storageKeys.add(d.storageKey);
+  }
+  for (const st of foundStudents) {
+    const resolved = (st.resolvedFieldsJson || {}) as Record<string, unknown>;
+    const profile = resolved._portfolioProfile as Record<string, unknown> | undefined;
+    const photoKey = typeof profile?.photoStorageKey === 'string' ? profile.photoStorageKey : '';
+    if (photoKey && photoKey !== '__NONE__') storageKeys.add(photoKey);
+  }
+
+  await db.delete(students).where(inArray(students.id, idsToDelete));
+  await Promise.all(
+    Array.from(storageKeys).map((key) => fileStorage.deleteObject(key).catch(() => {}))
+  );
+  return idsToDelete;
+}
+
+async function permanentlyPurgeOfflineForms(formIds: number[]): Promise<number[]> {
+  if (formIds.length === 0) return [];
+  const found = await db
+    .select()
+    .from(universityOfflineForms)
+    .where(inArray(universityOfflineForms.id, formIds));
+  if (found.length === 0) return [];
+
+  const idsToDelete = found.map((f) => f.id);
+  await db
+    .delete(universityOfflineForms)
+    .where(inArray(universityOfflineForms.id, idsToDelete));
+  await Promise.all(
+    found.map((f) => fileStorage.deleteObject(f.storageKey).catch(() => {}))
+  );
+  return idsToDelete;
+}
+
+async function runStorageAndTrashMaintenance() {
+  try {
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+    const expiredStudents = await db
+      .select({ id: students.id })
+      .from(students)
+      .where(and(isNotNull(students.deletedAt), lt(students.deletedAt, thirtyDaysAgo)));
+    if (expiredStudents.length > 0) {
+      await permanentlyPurgeStudents(expiredStudents.map((s) => s.id));
+    }
+
+    const expiredForms = await db
+      .select({ id: universityOfflineForms.id })
+      .from(universityOfflineForms)
+      .where(
+        and(
+          isNotNull(universityOfflineForms.deletedAt),
+          lt(universityOfflineForms.deletedAt, thirtyDaysAgo)
+        )
+      );
+    if (expiredForms.length > 0) {
+      await permanentlyPurgeOfflineForms(expiredForms.map((f) => f.id));
+    }
+
+    // Sweep orphaned scan blobs older than 24h not referenced by any student doc or active recent scan job
+    const oneDayAgo = new Date(Date.now() - 24 * 3600 * 1000);
+    const [allDocKeys, allStudentsRows, recentScanRows, staleScanBlobs] = await Promise.all([
+      db.select({ storageKey: studentDocuments.storageKey }).from(studentDocuments),
+      db.select({ resolvedFieldsJson: students.resolvedFieldsJson }).from(students),
+      db
+        .select({ inputDocsJson: scanJobs.inputDocsJson, updatedAt: scanJobs.updatedAt })
+        .from(scanJobs)
+        .where(gt(scanJobs.updatedAt, oneDayAgo)),
+      db
+        .select({ storageKey: storedFiles.storageKey, createdAt: storedFiles.createdAt })
+        .from(storedFiles)
+        .where(and(ilike(storedFiles.storageKey, 'scans/%'), lt(storedFiles.createdAt, oneDayAgo))),
+    ]);
+
+    const referencedKeys = new Set<string>();
+    for (const d of allDocKeys) {
+      if (d.storageKey) referencedKeys.add(d.storageKey);
+    }
+    for (const s of allStudentsRows) {
+      const rj = (s.resolvedFieldsJson || {}) as Record<string, unknown>;
+      const prof = rj._portfolioProfile as Record<string, unknown> | undefined;
+      if (typeof prof?.photoStorageKey === 'string' && prof.photoStorageKey) {
+        referencedKeys.add(prof.photoStorageKey);
+      }
+    }
+    for (const sj of recentScanRows) {
+      const docs = Array.isArray(sj.inputDocsJson) ? sj.inputDocsJson : [];
+      for (const item of docs) {
+        if (item && typeof item === 'object' && typeof (item as { storageKey?: unknown }).storageKey === 'string') {
+          referencedKeys.add((item as { storageKey: string }).storageKey);
+        }
+      }
+    }
+
+    for (const blob of staleScanBlobs) {
+      if (!referencedKeys.has(blob.storageKey)) {
+        await fileStorage.deleteObject(blob.storageKey).catch(() => {});
+      }
+    }
+
+    // Also prune unreferenced local disk files under .crm-storage/scans > 24h
+    try {
+      const scansDir = path.resolve(process.cwd(), process.env.LOCAL_STORAGE_DIR || '.crm-storage', 'scans');
+      const entries = await fs.readdir(scansDir, { withFileTypes: true }).catch(() => []);
+      const cutoffMs = oneDayAgo.getTime();
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const key = `scans/${entry.name}`;
+        if (referencedKeys.has(key)) continue;
+        const fullPath = path.join(scansDir, entry.name);
+        const st = await fs.stat(fullPath).catch(() => null);
+        if (st && st.mtimeMs < cutoffMs) {
+          await fs.rm(fullPath, { force: true }).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore local sweep errors
+    }
+  } catch (err) {
+    console.warn('Storage & trash maintenance warning:', err);
+  }
+}
+
 export async function createAppServer() {
   await ensureReferenceDataSeeded();
   await loadCrmConfigFromDb();
@@ -1031,19 +1396,20 @@ export async function createAppServer() {
 
   const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 600,
+    max: 1200,
     standardHeaders: true,
     legacyHeaders: false,
     skip: (req) =>
-      req.method === 'GET' && req.path.startsWith('/scan/'),
+      req.path === '/health' ||
+      (req.method === 'GET' && req.path.startsWith('/scan/')),
   });
 
   const scanLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 30,
+    max: 120,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { error: 'Too many scan requests. Please wait a few minutes.' },
+    message: { error: 'Too many scan requests. Please wait a moment and try again.' },
   });
 
   const secretLimiter = rateLimit({
@@ -1055,6 +1421,10 @@ export async function createAppServer() {
   });
 
   app.use('/api', generalLimiter);
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, timestamp: Date.now() });
+  });
 
   // Allow Phase-2 Chrome extension origins cleanly on autofill endpoints
   const extensionCors = cors({
@@ -1074,7 +1444,7 @@ export async function createAppServer() {
     },
     credentials: true,
     methods: ['GET', 'POST', 'OPTIONS'],
-    allowedHeaders: ['Authorization', 'Content-Type'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'X-Portfolio-Key'],
   });
 
   // Current Authenticated Staff User
@@ -1198,7 +1568,9 @@ export async function createAppServer() {
 
         const preparedDocs = await Promise.all(
           files.map(async (f, i) => {
-            const stored = await fileStorage.putObject(f.buffer, f.originalname, 'scans');
+            const stored = await fileStorage.putObject(f.buffer, f.originalname, 'scans', {
+              backgroundDbSync: true,
+            });
             const requestedRaw = docTypes[i] || 'Auto-detect';
             const requestedType: DocumentType = VALID_DOC_TYPE_SET.has(requestedRaw)
               ? (requestedRaw as DocumentType)
@@ -1216,9 +1588,9 @@ export async function createAppServer() {
           })
         );
 
-        const jobId = scanQueue.enqueueJob(req.staffUser!.uid, preparedDocs);
+        const jobId = await scanQueue.enqueueJob(req.staffUser!.uid, preparedDocs);
 
-        await writeAuditLog({
+        void writeAuditLog({
           actorUid: req.staffUser!.uid,
           actorEmail: req.staffUser!.email,
           action: 'SCAN_JOB_STARTED',
@@ -1246,18 +1618,21 @@ export async function createAppServer() {
     }
   );
 
-  // SSE Progress Stream for Scan Job
-  app.get('/api/scan/:jobId/stream', requireAuth, (req, res) => {
+  // SSE Progress Stream for Scan Job (auto-recovers persisted jobs after server restarts)
+  app.get('/api/scan/:jobId/stream', requireAuth, async (req, res) => {
     const jobId = String(req.params.jobId || '');
-    const ok = scanQueue.subscribeSSE(jobId, req.staffUser!.uid, res);
+    const ok = await scanQueue.subscribeSSE(jobId, req.staffUser!.uid, res);
     if (!ok) {
       res.status(404).json({ error: 'Scan job not found.' });
     }
   });
 
-  // Poll Fallback for Scan Job (also includes live progress & live findings)
-  app.get('/api/scan/:jobId', requireAuth, (req, res) => {
-    const job = scanQueue.getJob(String(req.params.jobId || ''));
+  // Poll Fallback for Scan Job (auto-recovers persisted jobs & includes live progress + findings)
+  app.get('/api/scan/:jobId', requireAuth, async (req, res) => {
+    const job = await scanQueue.getOrRecoverJob(
+      String(req.params.jobId || ''),
+      req.staffUser!.uid
+    );
     if (!job || job.ownerUid !== req.staffUser!.uid) {
       return res.status(404).json({ error: 'Scan job not found.' });
     }
@@ -1267,14 +1642,16 @@ export async function createAppServer() {
       activePassMessage: job.activePassMessage,
       fileProgress: job.fileProgress,
       liveFindings: job.liveFindings,
+      engineStats: job.engineStats,
       result: job.result,
       error: job.error,
     });
   });
 
-  // Secure Document Preview Stream (with path-confined storage)
+  // Secure Document Preview Stream (with path-confined storage + optional cached thumbnail)
   app.get('/api/documents/file', requireAuth, async (req, res) => {
     const key = typeof req.query.key === 'string' ? req.query.key : '';
+    const wantThumb = req.query.thumb === '1';
     if (!key) {
       return res.status(400).json({ error: 'Document key is required.' });
     }
@@ -1291,47 +1668,87 @@ export async function createAppServer() {
         '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         '.doc': 'application/msword',
       };
-      res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
+      const mimeType = mimeMap[ext] || 'application/octet-stream';
+
+      if (wantThumb && (ext === '.jpg' || ext === '.jpeg' || ext === '.png')) {
+        const thumb = await generateCachedThumbnail(key, buf, mimeType, 160);
+        res.setHeader('Content-Type', thumb.mimeType);
+        res.setHeader('Content-Disposition', 'inline');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        return res.send(thumb.buffer);
+      }
+
+      res.setHeader('Content-Type', mimeType);
       res.setHeader('Content-Disposition', 'inline');
+      if (wantThumb) {
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+      }
       return res.send(buf);
     } catch {
       return res.status(404).json({ error: 'Document file not found.' });
     }
   });
 
-  // --- DASHBOARD METRICS ---
+  // --- DASHBOARD METRICS & COMMAND CENTER ---
+  const DASHBOARD_EXCEL_SETTINGS_KEY = 'dashboard_excel_summary';
+
   app.get('/api/dashboard', requireAuth, async (_req, res) => {
-    const [allStudents, allApps, allDocs, recentLogs] = await Promise.all([
-      db
-        .select({
-          id: students.id,
-          passportNumber: students.passportNumber,
-        })
-        .from(students)
-        .orderBy(asc(students.id)),
-      db.select().from(applications),
-      db
-        .select({
-          id: studentDocuments.id,
-          createdAt: studentDocuments.createdAt,
-        })
-        .from(studentDocuments),
-      db
-        .select()
-        .from(auditLogs)
-        .orderBy(desc(auditLogs.createdAt))
-        .limit(12),
-    ]);
+    const [allStudents, allApps, allDocs, recentLogs, trashStudentsRows, excelSettingRows] =
+      await Promise.all([
+        db
+          .select()
+          .from(students)
+          .where(isNull(students.deletedAt))
+          .orderBy(asc(students.id)),
+        db.select().from(applications),
+        db
+          .select({
+            id: studentDocuments.id,
+            studentId: studentDocuments.studentId,
+            fileName: studentDocuments.fileName,
+            mimeType: studentDocuments.mimeType,
+            documentType: studentDocuments.documentType,
+            storageKey: studentDocuments.storageKey,
+            createdAt: studentDocuments.createdAt,
+          })
+          .from(studentDocuments),
+        db
+          .select()
+          .from(auditLogs)
+          .orderBy(desc(auditLogs.createdAt))
+          .limit(12),
+        db
+          .select({ id: students.id })
+          .from(students)
+          .where(isNotNull(students.deletedAt)),
+        db
+          .select()
+          .from(crmSettings)
+          .where(eq(crmSettings.key, DASHBOARD_EXCEL_SETTINGS_KEY))
+          .limit(1),
+      ]);
+
+    const activeStudentMap = new Map(allStudents.map((s) => [s.id, s]));
+    const activeApps = allApps.filter((a) => activeStudentMap.has(a.studentId));
+    const activeDocs = allDocs.filter((d) => activeStudentMap.has(d.studentId));
 
     const uniCounts = new Map<string, number>();
-    const statusCounts: Record<ApplicationStatus, number> = {
+    const statusCounts: DashboardStatusCounts = {
       Draft: 0,
       Applied: 0,
-      Offer: 0,
+      Submitted: 0,
       Rejected: 0,
+      'Pre admission': 0,
+      'Admission letter': 0,
+      'Admission+jw': 0,
+      Offer: 0,
     };
+    const primaryAppByStudent = new Map<number, typeof applications.$inferSelect>();
 
-    for (const appRow of allApps) {
+    for (const appRow of activeApps) {
+      if (!primaryAppByStudent.has(appRow.studentId)) {
+        primaryAppByStudent.set(appRow.studentId, appRow);
+      }
       uniCounts.set(
         appRow.universityName,
         (uniCounts.get(appRow.universityName) || 0) + 1
@@ -1341,6 +1758,71 @@ export async function createAppServer() {
         statusCounts[st] += 1;
       }
     }
+
+    const docsByStudent = new Map<number, typeof activeDocs>();
+    for (const d of activeDocs) {
+      const arr = docsByStudent.get(d.studentId) || [];
+      arr.push(d);
+      docsByStudent.set(d.studentId, arr);
+    }
+
+    const todayIso = getTodayIsoDate();
+    const compCfg = getRuntimeCrmConfig().compliance;
+    const expiringAlerts: DashboardExpiringAlert[] = [];
+    const incompletePortfolios: DashboardIncompleteStudent[] = [];
+
+    for (const s of allStudents) {
+      const rawJson = (s.resolvedFieldsJson && typeof s.resolvedFieldsJson === 'object'
+        ? s.resolvedFieldsJson
+        : {}) as Record<string, unknown>;
+      const storedExt = (rawJson._portfolioProfile && typeof rawJson._portfolioProfile === 'object'
+        ? rawJson._portfolioProfile
+        : {}) as Partial<PortfolioExtendedProfile>;
+      const sDocs = docsByStudent.get(s.id) || [];
+      const hasPhoto = Boolean(pickBestStudentPhotoDoc(sDocs, storedExt.photoStorageKey));
+      const primaryApp = primaryAppByStudent.get(s.id);
+      const uniName = primaryApp?.universityName || 'Unassigned';
+
+      const { readiness, alerts } = evaluateStudentReadinessAndAlerts(
+        s,
+        storedExt,
+        hasPhoto,
+        todayIso,
+        compCfg
+      );
+
+      for (const a of alerts) {
+        expiringAlerts.push({
+          studentId: s.id,
+          fullName: s.fullName || 'UNNAMED STUDENT',
+          passportNumber: s.passportNumber || '',
+          universityName: uniName,
+          docLabel: a.docLabel,
+          expiryDate: a.expiryDate,
+          daysRemaining: a.daysRemaining,
+          status: a.status,
+        });
+      }
+
+      if (readiness.missingLabels.length > 0) {
+        incompletePortfolios.push({
+          studentId: s.id,
+          fullName: s.fullName || 'UNNAMED STUDENT',
+          passportNumber: s.passportNumber || '',
+          universityName: uniName,
+          missingCount: readiness.missingLabels.length,
+          missingLabels: readiness.missingLabels,
+        });
+      }
+    }
+
+    expiringAlerts.sort((a, b) => {
+      const da = a.daysRemaining ?? 9999;
+      const dbVal = b.daysRemaining ?? 9999;
+      return da - dbVal;
+    });
+
+    incompletePortfolios.sort((a, b) => b.missingCount - a.missingCount);
 
     const studentsPerUniversity = Array.from(uniCounts.entries())
       .map(([university, count]) => ({ university, count }))
@@ -1359,7 +1841,7 @@ export async function createAppServer() {
       const dt = new Date(Date.now() - i * 86400000);
       dayBuckets.set(dt.toISOString().slice(0, 10), 0);
     }
-    for (const d of allDocs) {
+    for (const d of activeDocs) {
       const dayKey = new Date(d.createdAt).toISOString().slice(0, 10);
       if (dayBuckets.has(dayKey)) {
         dayBuckets.set(dayKey, (dayBuckets.get(dayKey) || 0) + 1);
@@ -1370,13 +1852,30 @@ export async function createAppServer() {
       count,
     }));
 
+    const savedExcelSummary =
+      excelSettingRows[0]?.valueJson && typeof excelSettingRows[0].valueJson === 'object'
+        ? (excelSettingRows[0].valueJson as DashboardExcelSummary)
+        : null;
+
     return res.json({
       totals: {
         students: allStudents.length,
-        applications: allApps.length,
+        applications: activeApps.length,
         offers: statusCounts.Offer,
-        documents: allDocs.length,
+        documents: activeDocs.length,
+        drafts: statusCounts.Draft,
+        applied: statusCounts.Applied,
+        submitted: statusCounts.Submitted,
+        rejected: statusCounts.Rejected,
+        preAdmission: statusCounts['Pre admission'],
+        admissionLetter: statusCounts['Admission letter'],
+        admissionJw: statusCounts['Admission+jw'],
+        expiringAlertsCount: expiringAlerts.length,
+        incompleteCount: incompletePortfolios.length,
+        trashStudentsCount: trashStudentsRows.length,
       },
+      statusCounts,
+      excelSummary: savedExcelSummary,
       studentsPerUniversity,
       applicationsByStatus,
       documentsPerDay,
@@ -1384,11 +1883,171 @@ export async function createAppServer() {
         id: s.id,
         passportNumber: (s.passportNumber || '').trim() || `STU-${s.id}`,
       })),
+      expiringAlerts: expiringAlerts.slice(0, 20),
+      incompletePortfolios: incompletePortfolios.slice(0, 15),
       recentAuditLogs: recentLogs.map((l) => ({
         ...l,
         createdAt: l.createdAt.toISOString(),
       })),
     });
+  });
+
+  app.post(
+    '/api/dashboard/excel-summary',
+    requireAuth,
+    excelUpload.single('file'),
+    async (req, res) => {
+      const file = req.file;
+      if (!file) {
+        return res.status(400).json({ error: 'Please select an .xlsx or .csv file to upload.' });
+      }
+      const lower = file.originalname.toLowerCase();
+      if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv') && !lower.endsWith('.txt')) {
+        return res.status(400).json({
+          error: 'Unsupported spreadsheet format. Please upload an .xlsx or .csv file.',
+        });
+      }
+      try {
+        const excelSummary = await parseExcelStatusSummary(file.buffer, file.originalname);
+        await db
+          .insert(crmSettings)
+          .values({
+            key: DASHBOARD_EXCEL_SETTINGS_KEY,
+            valueJson: excelSummary,
+            updatedByUid: req.staffUser!.uid,
+            updatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: crmSettings.key,
+            set: {
+              valueJson: excelSummary,
+              updatedByUid: req.staffUser!.uid,
+              updatedAt: new Date(),
+            },
+          });
+
+        await writeAuditLog({
+          actorUid: req.staffUser!.uid,
+          actorEmail: req.staffUser!.email,
+          action: 'DASHBOARD_EXCEL_UPLOADED',
+          entityType: 'dashboard',
+          entityId: DASHBOARD_EXCEL_SETTINGS_KEY,
+          details: `Parsed Excel "${excelSummary.fileName}" (${excelSummary.totalStudents} rows)`,
+        });
+
+        return res.json({ ok: true, excelSummary });
+      } catch (err) {
+        return res.status(400).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Could not read Excel file. Make sure it is a valid .xlsx or .csv.',
+        });
+      }
+    }
+  );
+
+  app.post('/api/dashboard/excel-link', requireAuth, async (req, res) => {
+    const schema = z.object({
+      url: z.string().trim().min(8, 'Please enter a valid spreadsheet URL.').max(2048),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Please enter a valid Excel or WeCom link.',
+      });
+    }
+
+    try {
+      const excelSummary = await fetchAndParseExcelUrl(parsed.data.url);
+      await db
+        .insert(crmSettings)
+        .values({
+          key: DASHBOARD_EXCEL_SETTINGS_KEY,
+          valueJson: excelSummary,
+          updatedByUid: req.staffUser!.uid,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: crmSettings.key,
+          set: {
+            valueJson: excelSummary,
+            updatedByUid: req.staffUser!.uid,
+            updatedAt: new Date(),
+          },
+        });
+
+      await writeAuditLog({
+        actorUid: req.staffUser!.uid,
+        actorEmail: req.staffUser!.email,
+        action: 'DASHBOARD_EXCEL_LINKED',
+        entityType: 'dashboard',
+        entityId: DASHBOARD_EXCEL_SETTINGS_KEY,
+        details: `Synced linked sheet "${excelSummary.fileName}" (${excelSummary.totalStudents} rows)`,
+      });
+
+      return res.json({ ok: true, excelSummary });
+    } catch (err) {
+      return res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to fetch or parse the spreadsheet link.',
+      });
+    }
+  });
+
+  app.post('/api/dashboard/excel-sync', requireAuth, async (req, res) => {
+    const existingRows = await db
+      .select()
+      .from(crmSettings)
+      .where(eq(crmSettings.key, DASHBOARD_EXCEL_SETTINGS_KEY))
+      .limit(1);
+
+    const existing =
+      existingRows[0]?.valueJson && typeof existingRows[0].valueJson === 'object'
+        ? (existingRows[0].valueJson as DashboardExcelSummary)
+        : null;
+
+    if (!existing?.sourceUrl) {
+      return res.status(400).json({
+        error: 'No saved Excel or WeCom link found to sync.',
+      });
+    }
+
+    try {
+      const excelSummary = await fetchAndParseExcelUrl(existing.sourceUrl);
+      await db
+        .update(crmSettings)
+        .set({
+          valueJson: excelSummary,
+          updatedByUid: req.staffUser!.uid,
+          updatedAt: new Date(),
+        })
+        .where(eq(crmSettings.key, DASHBOARD_EXCEL_SETTINGS_KEY));
+
+      return res.json({ ok: true, excelSummary });
+    } catch (err) {
+      return res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to sync counts from the linked spreadsheet.',
+      });
+    }
+  });
+
+  app.delete('/api/dashboard/excel-summary', requireAuth, async (req, res) => {
+    await db.delete(crmSettings).where(eq(crmSettings.key, DASHBOARD_EXCEL_SETTINGS_KEY));
+    await writeAuditLog({
+      actorUid: req.staffUser!.uid,
+      actorEmail: req.staffUser!.email,
+      action: 'DASHBOARD_EXCEL_CLEARED',
+      entityType: 'dashboard',
+      entityId: DASHBOARD_EXCEL_SETTINGS_KEY,
+      details: 'Cleared uploaded Excel dashboard status summary',
+    });
+    return res.json({ ok: true });
   });
 
   // --- UNIVERSITIES & MAJORS ---
@@ -1561,10 +2220,118 @@ export async function createAppServer() {
     return res.json({ ok: true, deletedId: majorId });
   });
 
+  // --- DUPLICATE PASSPORT GUARD & TRASH BIN ---
+  app.get('/api/students/check-duplicate', requireAuth, async (req, res) => {
+    const passportNumber = typeof req.query.passportNumber === 'string' ? req.query.passportNumber : '';
+    const fullName = typeof req.query.fullName === 'string' ? req.query.fullName : '';
+    const dateOfBirth = typeof req.query.dateOfBirth === 'string' ? req.query.dateOfBirth : '';
+    const excludeId = req.query.excludeId ? Number(req.query.excludeId) : undefined;
+
+    const duplicate = await findDuplicateStudent({
+      passportNumber,
+      fullName,
+      dateOfBirth,
+      excludeId: Number.isInteger(excludeId) ? excludeId : undefined,
+    });
+    return res.json({ duplicate });
+  });
+
+  app.get('/api/students/trash', requireAuth, async (_req, res) => {
+    const [trashed, allApps] = await Promise.all([
+      db
+        .select()
+        .from(students)
+        .where(isNotNull(students.deletedAt))
+        .orderBy(desc(students.deletedAt)),
+      db.select().from(applications).orderBy(desc(applications.createdAt)),
+    ]);
+
+    const primaryAppByStudent = new Map<number, typeof applications.$inferSelect>();
+    for (const a of allApps) {
+      if (!primaryAppByStudent.has(a.studentId)) {
+        primaryAppByStudent.set(a.studentId, a);
+      }
+    }
+
+    const nowMs = Date.now();
+    return res.json({
+      students: trashed.map((s) => {
+        const deletedMs = s.deletedAt ? s.deletedAt.getTime() : nowMs;
+        const elapsedDays = Math.floor((nowMs - deletedMs) / 86400000);
+        const daysLeft = Math.max(0, 30 - elapsedDays);
+        const primary = primaryAppByStudent.get(s.id);
+        return {
+          id: s.id,
+          passportNumber: s.passportNumber || '',
+          fullName: s.fullName || 'UNNAMED STUDENT',
+          nationality: s.nationality || '',
+          universityName: primary?.universityName || '',
+          majorName: primary?.majorName || s.subjectMajor || '',
+          deletedAt: (s.deletedAt || new Date()).toISOString(),
+          daysLeft,
+        };
+      }),
+    });
+  });
+
+  app.post('/api/students/:id/restore', requireAuth, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid student ID.' });
+    }
+    const existing = await db
+      .select()
+      .from(students)
+      .where(and(eq(students.id, id), isNotNull(students.deletedAt)))
+      .limit(1);
+    if (!existing[0]) {
+      return res.status(404).json({ error: 'Trashed student not found.' });
+    }
+    await db
+      .update(students)
+      .set({ deletedAt: null, deletedByUid: '', updatedAt: new Date() })
+      .where(eq(students.id, id));
+
+    await writeAuditLog({
+      actorUid: req.staffUser!.uid,
+      actorEmail: req.staffUser!.email,
+      action: 'STUDENT_RESTORED',
+      entityType: 'student',
+      entityId: String(id),
+      details: `Restored student from Trash: ${existing[0].fullName}`,
+    });
+    return res.json({ ok: true, restoredId: id });
+  });
+
+  app.delete('/api/students/:id/permanent', requireAuth, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid student ID.' });
+    }
+    const existing = await db.select().from(students).where(eq(students.id, id)).limit(1);
+    if (!existing[0]) {
+      return res.status(404).json({ error: 'Student not found.' });
+    }
+    await permanentlyPurgeStudents([id]);
+    await writeAuditLog({
+      actorUid: req.staffUser!.uid,
+      actorEmail: req.staffUser!.email,
+      action: 'STUDENT_PERMANENT_DELETED',
+      entityType: 'student',
+      entityId: String(id),
+      details: `Permanently purged student: ${existing[0].fullName}`,
+    });
+    return res.json({ ok: true, deletedId: id });
+  });
+
   // --- STUDENTS LIST & PORTFOLIO ---
-  app.get('/api/students', requireAuth, async (_req, res) => {
-    const [allStudents, allApps, allUnis, allDocs, allOfflineForms] = await Promise.all([
-      db.select().from(students).orderBy(desc(students.createdAt)),
+  app.get('/api/students', requireAuth, async (req, res) => {
+    const [allStudents, allApps, allUnis, allDocs, allOfflineForms, trashCountRows] = await Promise.all([
+      db
+        .select()
+        .from(students)
+        .where(isNull(students.deletedAt))
+        .orderBy(desc(students.createdAt)),
       db.select().from(applications).orderBy(desc(applications.createdAt)),
       db.select().from(universities),
       db
@@ -1584,7 +2351,12 @@ export async function createAppServer() {
           universityId: universityOfflineForms.universityId,
           universityName: universityOfflineForms.universityName,
         })
-        .from(universityOfflineForms),
+        .from(universityOfflineForms)
+        .where(isNull(universityOfflineForms.deletedAt)),
+      db
+        .select({ id: students.id })
+        .from(students)
+        .where(isNotNull(students.deletedAt)),
     ]);
 
     const uniById = new Map(allUnis.map((u) => [u.id, u]));
@@ -1602,6 +2374,9 @@ export async function createAppServer() {
       docsByStudent.set(d.studentId, arr);
     }
 
+    const todayIso = getTodayIsoDate();
+    const compCfg = getRuntimeCrmConfig().compliance;
+
     // Never return decrypted secrets in list response!
     const items = allStudents.map((s) => {
       const studentApps = appsByStudent.get(s.id) || [];
@@ -1612,10 +2387,17 @@ export async function createAppServer() {
         : {}) as Record<string, unknown>;
       const storedExt = (rawJson._portfolioProfile && typeof rawJson._portfolioProfile === 'object'
         ? rawJson._portfolioProfile
-        : {}) as { photoStorageKey?: string };
+        : {}) as Partial<PortfolioExtendedProfile>;
       const photoDoc = pickBestStudentPhotoDoc(
         docsByStudent.get(s.id) || [],
         storedExt.photoStorageKey
+      );
+      const { readiness } = evaluateStudentReadinessAndAlerts(
+        s,
+        storedExt,
+        Boolean(photoDoc),
+        todayIso,
+        compCfg
       );
       const portalMeta = (rawJson._portalMeta && typeof rawJson._portalMeta === 'object'
         ? rawJson._portalMeta
@@ -1647,6 +2429,10 @@ export async function createAppServer() {
         photoUrl: photoDoc
           ? `/api/documents/file?key=${encodeURIComponent(photoDoc.storageKey)}`
           : '',
+        photoThumbUrl: photoDoc
+          ? `/api/documents/file?key=${encodeURIComponent(photoDoc.storageKey)}&thumb=1`
+          : '',
+        readiness,
         primaryApplication: primary
           ? (() => {
               const matchedForms = findMatchingOfflineFormsForUniversity(
@@ -1680,7 +2466,88 @@ export async function createAppServer() {
       };
     });
 
-    return res.json({ students: items });
+    const distinctUniversities = Array.from(
+      new Set(items.map((s) => s.primaryApplication?.universityName).filter(Boolean) as string[])
+    ).sort();
+    const distinctMajors = Array.from(
+      new Set(items.map((s) => s.primaryApplication?.majorName).filter(Boolean) as string[])
+    ).sort();
+
+    const searchQ = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    const filterUni = typeof req.query.university === 'string' ? req.query.university : '';
+    const filterMajor = typeof req.query.major === 'string' ? req.query.major : '';
+    const filterStatus = typeof req.query.status === 'string' ? req.query.status : '';
+    const applyBucket = typeof req.query.applyBucket === 'string' ? req.query.applyBucket : '';
+
+    const visibleItems = items.filter((s) => s.portfolioSource !== 'portal_extension');
+    const needToApplyCount = visibleItems.filter(
+      (s) => (s.primaryApplication?.status || 'Draft') === 'Draft'
+    ).length;
+    const appliedCount = visibleItems.filter((s) => {
+      const st = s.primaryApplication?.status || 'Draft';
+      return st !== 'Draft' && st !== 'Rejected';
+    }).length;
+
+    const filtered = items.filter((s) => {
+      const uni = s.primaryApplication?.universityName || '';
+      const maj = s.primaryApplication?.majorName || '';
+      const st = s.primaryApplication?.status || 'Draft';
+      if (filterUni && filterUni !== 'ALL' && uni !== filterUni) return false;
+      if (filterMajor && filterMajor !== 'ALL' && maj !== filterMajor) return false;
+      if (applyBucket === 'need_to_apply' && st !== 'Draft') return false;
+      if (applyBucket === 'applied' && (st === 'Draft' || st === 'Rejected')) return false;
+      if (filterStatus && filterStatus !== 'ALL' && st !== filterStatus) return false;
+      if (!searchQ) return true;
+      return (
+        s.fullName.toLowerCase().includes(searchQ) ||
+        s.passportNumber.toLowerCase().includes(searchQ) ||
+        uni.toLowerCase().includes(searchQ) ||
+        maj.toLowerCase().includes(searchQ) ||
+        s.nationality.toLowerCase().includes(searchQ)
+      );
+    });
+
+    const rawPage = req.query.page ? Number(req.query.page) : 0;
+    const rawLimit = req.query.limit ? Number(req.query.limit) : 24;
+    if (Number.isInteger(rawPage) && rawPage >= 1) {
+      const limit = Math.min(100, Math.max(6, Number.isInteger(rawLimit) ? rawLimit : 24));
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+      const page = Math.min(rawPage, totalPages);
+      const start = (page - 1) * limit;
+      return res.json({
+        students: filtered.slice(start, start + limit),
+        total,
+        page,
+        limit,
+        totalPages,
+        trashCount: trashCountRows.length,
+        counts: {
+          all: visibleItems.length,
+          needToApply: needToApplyCount,
+          applied: appliedCount,
+        },
+        filters: {
+          universities: distinctUniversities,
+          majors: distinctMajors,
+        },
+      });
+    }
+
+    return res.json({
+      students: filtered,
+      total: filtered.length,
+      trashCount: trashCountRows.length,
+      counts: {
+        all: visibleItems.length,
+        needToApply: needToApplyCount,
+        applied: appliedCount,
+      },
+      filters: {
+        universities: distinctUniversities,
+        majors: distinctMajors,
+      },
+    });
   });
 
   app.post('/api/students', requireAuth, async (req, res) => {
@@ -1710,13 +2577,173 @@ export async function createAppServer() {
     const surname = fieldVal(fields, 'surname');
     const givenName = fieldVal(fields, 'givenName');
     const fullName = [surname, givenName].filter(Boolean).join(' ') || 'UNNAMED STUDENT';
+    const passportNum = fieldVal(fields, 'passportNumber');
+    const dobVal = fieldVal(fields, 'dateOfBirth');
 
+    const keepPhotoOnly = getRuntimeCrmConfig().aiEngine.keepPhotoOnlyAfterSave !== false;
     const detectedPhotoDoc = pickBestStudentPhotoDoc(
       data.documents,
       data.portfolioProfile?.photoStorageKey
     );
     const resolvedPhotoStorageKey =
       detectedPhotoDoc?.storageKey || data.portfolioProfile?.photoStorageKey || '';
+
+    const docsToPersist = keepPhotoOnly
+      ? detectedPhotoDoc
+        ? [detectedPhotoDoc]
+        : []
+      : data.documents;
+    const keysToDeleteAfterSave = keepPhotoOnly
+      ? data.documents
+          .filter((d) => d.storageKey && d.storageKey !== resolvedPhotoStorageKey)
+          .map((d) => d.storageKey)
+      : [];
+
+    // Merge into an existing student if mergeStudentId was explicitly selected from Duplicate Guard
+    if (data.mergeStudentId) {
+      const existingRows = await db
+        .select()
+        .from(students)
+        .where(and(eq(students.id, data.mergeStudentId), isNull(students.deletedAt)))
+        .limit(1);
+      if (!existingRows[0]) {
+        return res.status(404).json({ error: 'Target student for merge not found.' });
+      }
+      const cur = existingRows[0];
+      const existingResolvedJson = (cur.resolvedFieldsJson || {}) as Record<string, unknown>;
+      const existingExt = (existingResolvedJson._portfolioProfile || {}) as Partial<PortfolioExtendedProfile>;
+      const nextPhotoKey =
+        resolvedPhotoStorageKey || existingExt.photoStorageKey || '';
+
+      const mergedResolvedJson: Record<string, unknown> = {
+        ...existingResolvedJson,
+        ...fields,
+        _portfolioProfile: {
+          ...existingExt,
+          ...(data.portfolioProfile || {}),
+          photoStorageKey: nextPhotoKey,
+          _autoSyncedFromDocs: true,
+        },
+      };
+
+      const curAddr = decryptSecret(cur.addressEncrypted);
+      const curFatherId = decryptSecret(cur.fatherIdEncrypted);
+      const curMotherId = decryptSecret(cur.motherIdEncrypted);
+
+      await db
+        .update(students)
+        .set({
+          passportNumber: passportNum || cur.passportNumber,
+          surname: surname || cur.surname,
+          givenName: givenName || cur.givenName,
+          fullName: fullName !== 'UNNAMED STUDENT' ? fullName : cur.fullName,
+          nationality: fieldVal(fields, 'nationality') || cur.nationality,
+          placeOfBirth: fieldVal(fields, 'placeOfBirth') || cur.placeOfBirth,
+          dateOfBirth: dobVal || cur.dateOfBirth,
+          passportIssueDate: fieldVal(fields, 'passportIssueDate') || cur.passportIssueDate,
+          passportExpiryDate: fieldVal(fields, 'passportExpiryDate') || cur.passportExpiryDate,
+          phone: fieldVal(fields, 'phone') || cur.phone,
+          email: fieldVal(fields, 'email') || cur.email,
+          addressEncrypted: encryptSecret(fieldVal(fields, 'address') || curAddr),
+          fatherName: fieldVal(fields, 'fatherName') || cur.fatherName,
+          fatherDob: fieldVal(fields, 'fatherDob') || cur.fatherDob,
+          fatherIdEncrypted: encryptSecret(fieldVal(fields, 'fatherIdOrPassport') || curFatherId),
+          motherName: fieldVal(fields, 'motherName') || cur.motherName,
+          motherDob: fieldVal(fields, 'motherDob') || cur.motherDob,
+          motherIdEncrypted: encryptSecret(fieldVal(fields, 'motherIdOrPassport') || curMotherId),
+          institutionName: fieldVal(fields, 'institutionName') || cur.institutionName,
+          subjectMajor: fieldVal(fields, 'subjectMajor') || cur.subjectMajor,
+          educationDuration: fieldVal(fields, 'duration') || cur.educationDuration,
+          resolvedFieldsJson: mergedResolvedJson,
+          updatedAt: new Date(),
+        })
+        .where(eq(students.id, cur.id));
+
+      if (docsToPersist.length > 0) {
+        await db.insert(studentDocuments).values(
+          docsToPersist.map((doc) => ({
+            studentId: cur.id,
+            fileName: doc.fileName,
+            mimeType: doc.mimeType,
+            fileSizeBytes: doc.fileSizeBytes,
+            documentType: doc.documentType,
+            storageKey: doc.storageKey,
+          }))
+        );
+      }
+
+      if (keysToDeleteAfterSave.length > 0) {
+        void Promise.all(
+          keysToDeleteAfterSave.map((k) => fileStorage.deleteObject(k).catch(() => {}))
+        );
+      }
+
+      const existingApp = await db
+        .select()
+        .from(applications)
+        .where(
+          and(
+            eq(applications.studentId, cur.id),
+            eq(applications.universityId, uniRow.id),
+            eq(applications.majorId, majorRow.id)
+          )
+        )
+        .limit(1);
+
+      let applicationId = existingApp[0]?.id;
+      if (!applicationId) {
+        const [newApp] = await db
+          .insert(applications)
+          .values({
+            studentId: cur.id,
+            universityId: uniRow.id,
+            majorId: majorRow.id,
+            universityName: uniRow.name,
+            majorName: majorRow.name,
+            status: 'Draft',
+            portalUrl: data.portalUrl || uniRow.defaultPortalUrl || '',
+            portalUsernameEncrypted: encryptSecret(data.portalUsername),
+            portalPasswordEncrypted: encryptSecret(data.portalPassword),
+          })
+          .returning();
+        applicationId = newApp.id;
+      }
+
+      await writeAuditLog({
+        actorUid: req.staffUser!.uid,
+        actorEmail: req.staffUser!.email,
+        action: 'STUDENT_MERGED',
+        entityType: 'student',
+        entityId: String(cur.id),
+        details: `Merged scan into ${fullName} (${passportNum || 'No Passport'}) -> ${uniRow.name}`,
+      });
+
+      return res.status(200).json({
+        studentId: cur.id,
+        applicationId,
+        merged: true,
+        purgedHeavyDocsCount: keysToDeleteAfterSave.length,
+      });
+    }
+
+    // Duplicate Passport / Name+DOB Guard before inserting a new student
+    if (!data.allowDuplicate) {
+      const duplicate = await findDuplicateStudent({
+        passportNumber: passportNum,
+        fullName,
+        dateOfBirth: dobVal,
+      });
+      if (duplicate) {
+        return res.status(409).json({
+          code: 'DUPLICATE_STUDENT',
+          error:
+            duplicate.matchReason === 'passport'
+              ? `A student portfolio with passport "${duplicate.passportNumber}" already exists (${duplicate.fullName}).`
+              : `A student portfolio for "${duplicate.fullName}" (DOB ${duplicate.dateOfBirth}) already exists.`,
+          duplicateStudent: duplicate,
+        });
+      }
+    }
 
     const resolvedJsonPayload: Record<string, unknown> = {
       ...fields,
@@ -1726,6 +2753,7 @@ export async function createAppServer() {
               ...(data.portfolioProfile || {}),
               photoStorageKey: resolvedPhotoStorageKey,
               _autoSyncedFromDocs: true,
+              _photoOnlyStorageMode: keepPhotoOnly,
             },
           }
         : {}),
@@ -1734,13 +2762,13 @@ export async function createAppServer() {
     const [createdStudent] = await db
       .insert(students)
       .values({
-        passportNumber: fieldVal(fields, 'passportNumber'),
+        passportNumber: passportNum,
         surname,
         givenName,
         fullName,
         nationality: fieldVal(fields, 'nationality'),
         placeOfBirth: fieldVal(fields, 'placeOfBirth'),
-        dateOfBirth: fieldVal(fields, 'dateOfBirth'),
+        dateOfBirth: dobVal,
         passportIssueDate: fieldVal(fields, 'passportIssueDate'),
         passportExpiryDate: fieldVal(fields, 'passportExpiryDate'),
         phone: fieldVal(fields, 'phone'),
@@ -1761,9 +2789,9 @@ export async function createAppServer() {
       })
       .returning();
 
-    if (data.documents.length > 0) {
+    if (docsToPersist.length > 0) {
       await db.insert(studentDocuments).values(
-        data.documents.map((doc) => ({
+        docsToPersist.map((doc) => ({
           studentId: createdStudent.id,
           fileName: doc.fileName,
           mimeType: doc.mimeType,
@@ -1771,6 +2799,13 @@ export async function createAppServer() {
           documentType: doc.documentType,
           storageKey: doc.storageKey,
         }))
+      );
+    }
+
+    // Delete heavy scan files immediately when Photo+Text Only Storage Mode is ON
+    if (keysToDeleteAfterSave.length > 0) {
+      void Promise.all(
+        keysToDeleteAfterSave.map((k) => fileStorage.deleteObject(k).catch(() => {}))
       );
     }
 
@@ -1796,12 +2831,17 @@ export async function createAppServer() {
       action: 'STUDENT_CREATED',
       entityType: 'student',
       entityId: String(createdStudent.id),
-      details: `Created portfolio for ${fullName} (${createdStudent.passportNumber || 'No Passport'}) -> ${uniRow.name} / ${majorRow.name}`,
+      details: `Created portfolio for ${fullName} (${createdStudent.passportNumber || 'No Passport'}) -> ${uniRow.name} / ${majorRow.name}${
+        keepPhotoOnly && keysToDeleteAfterSave.length > 0
+          ? ` (Photo+Text mode: deleted ${keysToDeleteAfterSave.length} raw scan file(s))`
+          : ''
+      }`,
     });
 
     return res.status(201).json({
       studentId: createdStudent.id,
       applicationId: createdApp.id,
+      purgedHeavyDocsCount: keysToDeleteAfterSave.length,
     });
   });
 
@@ -1814,7 +2854,7 @@ export async function createAppServer() {
     const found = await db
       .select()
       .from(students)
-      .where(eq(students.id, id))
+      .where(and(eq(students.id, id), isNull(students.deletedAt)))
       .limit(1);
     if (found.length === 0) {
       return res.status(404).json({ error: 'Student portfolio not found.' });
@@ -1845,7 +2885,8 @@ export async function createAppServer() {
           universityId: universityOfflineForms.universityId,
           universityName: universityOfflineForms.universityName,
         })
-        .from(universityOfflineForms),
+        .from(universityOfflineForms)
+        .where(isNull(universityOfflineForms.deletedAt)),
     ]);
 
     const uniById = new Map(allUnis.map((u) => [u.id, u]));
@@ -1998,7 +3039,11 @@ export async function createAppServer() {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid update payload.' });
     }
 
-    const existing = await db.select().from(students).where(eq(students.id, id)).limit(1);
+    const existing = await db
+      .select()
+      .from(students)
+      .where(and(eq(students.id, id), isNull(students.deletedAt)))
+      .limit(1);
     if (!existing[0]) {
       return res.status(404).json({ error: 'Student not found.' });
     }
@@ -2255,7 +3300,11 @@ export async function createAppServer() {
         return res.status(400).json({ error: av.reason || 'Rejected photo upload.' });
       }
 
-      const existing = await db.select().from(students).where(eq(students.id, id)).limit(1);
+      const existing = await db
+        .select()
+        .from(students)
+        .where(and(eq(students.id, id), isNull(students.deletedAt)))
+        .limit(1);
       if (!existing[0]) {
         return res.status(404).json({ error: 'Student not found.' });
       }
@@ -2319,7 +3368,11 @@ export async function createAppServer() {
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'Invalid student ID.' });
     }
-    const existing = await db.select().from(students).where(eq(students.id, id)).limit(1);
+    const existing = await db
+      .select()
+      .from(students)
+      .where(and(eq(students.id, id), isNull(students.deletedAt)))
+      .limit(1);
     if (!existing[0]) {
       return res.status(404).json({ error: 'Student not found.' });
     }
@@ -2347,10 +3400,11 @@ export async function createAppServer() {
     return res.json({ ok: true });
   });
 
-  // Delete multiple students & clean up all archived documents/photos
+  // Soft-delete multiple students into 30-day Trash (pass ?permanent=true to purge immediately)
   app.post('/api/students/delete-bundle', requireAuth, async (req, res) => {
     const schema = z.object({
       studentIds: z.array(z.number().int().positive()).min(1).max(250),
+      permanent: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -2367,43 +3421,33 @@ export async function createAppServer() {
     }
 
     const idsToDelete = foundStudents.map((s) => s.id);
-    const docsToDelete = await db
-      .select()
-      .from(studentDocuments)
-      .where(inArray(studentDocuments.studentId, idsToDelete));
+    const permanent = parsed.data.permanent === true || req.query.permanent === 'true';
 
-    const storageKeys = new Set<string>();
-    for (const d of docsToDelete) {
-      if (d.storageKey && d.storageKey !== '__NONE__') storageKeys.add(d.storageKey);
+    if (permanent) {
+      await permanentlyPurgeStudents(idsToDelete);
+    } else {
+      await db
+        .update(students)
+        .set({ deletedAt: new Date(), deletedByUid: req.staffUser!.uid })
+        .where(inArray(students.id, idsToDelete));
     }
-    for (const st of foundStudents) {
-      const resolved = (st.resolvedFieldsJson || {}) as Record<string, unknown>;
-      const profile = resolved._portfolioProfile as Record<string, unknown> | undefined;
-      const photoKey = typeof profile?.photoStorageKey === 'string' ? profile.photoStorageKey : '';
-      if (photoKey && photoKey !== '__NONE__') storageKeys.add(photoKey);
-    }
-
-    await db.delete(students).where(inArray(students.id, idsToDelete));
-    await Promise.all(
-      Array.from(storageKeys).map((key) => fileStorage.deleteObject(key).catch(() => {}))
-    );
 
     await writeAuditLog({
       actorUid: req.staffUser!.uid,
       actorEmail: req.staffUser!.email,
-      action: 'STUDENTS_DELETED',
+      action: permanent ? 'STUDENTS_PERMANENT_DELETED' : 'STUDENTS_MOVED_TO_TRASH',
       entityType: 'student',
       entityId: idsToDelete.join(','),
-      details: `Deleted ${foundStudents.length} student file(s): ${foundStudents
+      details: `${permanent ? 'Permanently deleted' : 'Moved to Trash (30d)'} ${foundStudents.length} student file(s): ${foundStudents
         .map((s) => s.fullName)
         .slice(0, 5)
         .join(', ')}${foundStudents.length > 5 ? '...' : ''}`,
     });
 
-    return res.json({ ok: true, deletedIds: idsToDelete });
+    return res.json({ ok: true, deletedIds: idsToDelete, softDeleted: !permanent });
   });
 
-  // Delete single student & clean up all archived documents/photos
+  // Soft-delete single student into 30-day Trash (pass ?permanent=true to purge immediately)
   app.delete('/api/students/:id', requireAuth, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
@@ -2415,35 +3459,27 @@ export async function createAppServer() {
       return res.status(404).json({ error: 'Student not found.' });
     }
     const target = existing[0];
-    const docsToDelete = await db
-      .select()
-      .from(studentDocuments)
-      .where(eq(studentDocuments.studentId, id));
+    const permanent = req.query.permanent === 'true';
 
-    const storageKeys = new Set<string>();
-    for (const d of docsToDelete) {
-      if (d.storageKey && d.storageKey !== '__NONE__') storageKeys.add(d.storageKey);
+    if (permanent) {
+      await permanentlyPurgeStudents([id]);
+    } else {
+      await db
+        .update(students)
+        .set({ deletedAt: new Date(), deletedByUid: req.staffUser!.uid })
+        .where(eq(students.id, id));
     }
-    const resolved = (target.resolvedFieldsJson || {}) as Record<string, unknown>;
-    const profile = resolved._portfolioProfile as Record<string, unknown> | undefined;
-    const photoKey = typeof profile?.photoStorageKey === 'string' ? profile.photoStorageKey : '';
-    if (photoKey && photoKey !== '__NONE__') storageKeys.add(photoKey);
-
-    await db.delete(students).where(eq(students.id, id));
-    await Promise.all(
-      Array.from(storageKeys).map((key) => fileStorage.deleteObject(key).catch(() => {}))
-    );
 
     await writeAuditLog({
       actorUid: req.staffUser!.uid,
       actorEmail: req.staffUser!.email,
-      action: 'STUDENT_DELETED',
+      action: permanent ? 'STUDENT_PERMANENT_DELETED' : 'STUDENT_MOVED_TO_TRASH',
       entityType: 'student',
       entityId: String(id),
-      details: `Deleted student file: ${target.fullName} (${target.passportNumber || 'NO PASSPORT'})`,
+      details: `${permanent ? 'Permanently deleted' : 'Moved to Trash (30d)'} student file: ${target.fullName} (${target.passportNumber || 'NO PASSPORT'})`,
     });
 
-    return res.json({ ok: true, deletedId: id });
+    return res.json({ ok: true, deletedId: id, softDeleted: !permanent });
   });
 
   // Re-extract personal, address, education, and family details from archived Application Form / CV / Passport
@@ -2453,7 +3489,11 @@ export async function createAppServer() {
       return res.status(400).json({ error: 'Invalid student ID.' });
     }
 
-    const existing = await db.select().from(students).where(eq(students.id, id)).limit(1);
+    const existing = await db
+      .select()
+      .from(students)
+      .where(and(eq(students.id, id), isNull(students.deletedAt)))
+      .limit(1);
     if (!existing[0]) {
       return res.status(404).json({ error: 'Student not found.' });
     }
@@ -2735,7 +3775,16 @@ export async function createAppServer() {
       juniorYearsOverride: juniorYearsResolved,
     });
 
-    const nextEduHistory: EducationHistoryRow[] = [cascaded.seniorRow, cascaded.juniorRow];
+    const higherExistingRows = currentExt.educationHistory.filter((r) => {
+      const lvl = normalizeEducationLevel(r.educationStatus || '');
+      return lvl === 'phd' || lvl === 'master' || lvl === 'bachelor';
+    });
+
+    const nextEduHistory: EducationHistoryRow[] = [
+      ...higherExistingRows,
+      cascaded.seniorRow,
+      cascaded.juniorRow,
+    ];
 
     const existingFather = currentExt.familyMembers[0] || {
       relation: 'FATHER',
@@ -3158,7 +4207,7 @@ export async function createAppServer() {
             ? encryptSecret(d.portalPassword)
             : existing[0].portalPasswordEncrypted,
         appliedAt:
-          d.status === 'Applied' && !existing[0].appliedAt
+          d.status && d.status !== 'Draft' && d.status !== 'Rejected' && !existing[0].appliedAt
             ? new Date()
             : existing[0].appliedAt,
         updatedAt: new Date(),
@@ -3175,6 +4224,58 @@ export async function createAppServer() {
     });
 
     return res.json({ ok: true });
+  });
+
+  // Bulk status update for Students Workspace multi-select toolbar
+  app.post('/api/applications/bulk-status', requireAuth, async (req, res) => {
+    const schema = z.object({
+      studentIds: z.array(z.number().int().positive()).min(1).max(250),
+      status: APPLICATION_STATUS_ZOD,
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Valid studentIds and status are required.' });
+    }
+
+    const { studentIds, status } = parsed.data;
+    const allApps = await db
+      .select()
+      .from(applications)
+      .where(inArray(applications.studentId, studentIds))
+      .orderBy(desc(applications.createdAt));
+
+    const primaryAppIds: number[] = [];
+    const seenStudents = new Set<number>();
+    for (const a of allApps) {
+      if (!seenStudents.has(a.studentId)) {
+        seenStudents.add(a.studentId);
+        primaryAppIds.push(a.id);
+      }
+    }
+
+    if (primaryAppIds.length === 0) {
+      return res.status(404).json({ error: 'No applications found for selected students.' });
+    }
+
+    await db
+      .update(applications)
+      .set({
+        status,
+        ...(status !== 'Draft' && status !== 'Rejected' ? { appliedAt: new Date() } : {}),
+        updatedAt: new Date(),
+      })
+      .where(inArray(applications.id, primaryAppIds));
+
+    await writeAuditLog({
+      actorUid: req.staffUser!.uid,
+      actorEmail: req.staffUser!.email,
+      action: 'APPLICATIONS_BULK_STATUS_UPDATED',
+      entityType: 'application',
+      entityId: primaryAppIds.join(','),
+      details: `Updated ${primaryAppIds.length} student application(s) to ${status}`,
+    });
+
+    return res.json({ ok: true, updatedCount: primaryAppIds.length, status });
   });
 
   // On-demand credential decryption for "Apply" button (auto-inherits from University Excel Vault when needed)
@@ -3230,7 +4331,11 @@ export async function createAppServer() {
 
   // --- PHASE-2 BROWSER EXTENSION AUTOFILL & UNIAPPLY SYNC API ---
   async function loadAutofillProfileForStudent(studentId: number) {
-    const found = await db.select().from(students).where(eq(students.id, studentId)).limit(1);
+    const found = await db
+      .select()
+      .from(students)
+      .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
+      .limit(1);
     if (!found[0]) return null;
     const s = found[0];
     const [apps, allUnis] = await Promise.all([
@@ -3257,11 +4362,44 @@ export async function createAppServer() {
       buildFallbackAddressFromBirthplace(s.placeOfBirth, profileExt.country || s.nationality)
         .address;
 
+    const nativeLangInfo = deriveNativeLanguage(profileExt.country || s.nationality);
+    const filteredEduHistory = profileExt.educationHistory.filter((edu) =>
+      Boolean(
+        edu &&
+          (edu.universityName?.trim() ||
+            edu.major?.trim() ||
+            edu.studyDuration?.trim())
+      )
+    );
+    const seniorHigh = deriveSeniorHighSummary({
+      institutionName: s.institutionName,
+      subjectMajor: s.subjectMajor,
+      duration: s.educationDuration,
+      history: filteredEduHistory,
+    });
+    const activeWork = Array.isArray(profileExt.workExperience)
+      ? profileExt.workExperience.filter((w) =>
+          Boolean(
+            w &&
+              (w.company?.trim() ||
+                w.workEngaged?.trim() ||
+                w.position?.trim() ||
+                w.duration?.trim() ||
+                w.achievements?.trim())
+          )
+        )
+      : [];
+    const employerOrInstitution =
+      String(activeWork[0]?.company || '').trim() ||
+      seniorHigh.schoolName ||
+      String(s.institutionName || '').trim();
+
     return {
       schemaVersion: '2026-01',
       studentId: s.id,
       passport: {
         passportNumber: s.passportNumber,
+        passportType: 'Ordinary Passport',
         surname: s.surname,
         givenName: s.givenName,
         fullName: s.fullName,
@@ -3270,7 +4408,9 @@ export async function createAppServer() {
         maritalStatus: profileExt.maritalStatus,
         nationality: s.nationality,
         country: profileExt.country,
-        currentOccupation: profileExt.currentOccupation,
+        nativeLanguage: nativeLangInfo.primary,
+        nativeLanguageCandidates: nativeLangInfo.candidates,
+        currentOccupation: profileExt.currentOccupation || 'STUDENT',
         drugHistory: profileExt.drugHistory || 'NO',
         physicalStatus: profileExt.physicalStatus || 'HEALTHY',
         placeOfBirth: s.placeOfBirth,
@@ -3281,6 +4421,7 @@ export async function createAppServer() {
       contact: {
         phone: s.phone,
         email: s.email,
+        generatedPortalPassword: derivePortalAccountPassword(s.email, s.passportNumber),
         address: effectiveAddress,
         addressCountry: profileExt.addressCountry,
         addressProvince: profileExt.addressProvince || '',
@@ -3323,27 +4464,12 @@ export async function createAppServer() {
         institutionName: s.institutionName,
         subjectMajor: s.subjectMajor,
         duration: s.educationDuration,
-        history: profileExt.educationHistory.filter((edu) =>
-          Boolean(
-            edu &&
-              (edu.universityName?.trim() ||
-                edu.major?.trim() ||
-                edu.studyDuration?.trim())
-          )
-        ),
+        highestDegree: seniorHigh.educationStatus || 'SENIOR HIGH',
+        seniorHigh,
+        history: filteredEduHistory,
       },
-      workExperience: Array.isArray(profileExt.workExperience)
-        ? profileExt.workExperience.filter((w) =>
-            Boolean(
-              w &&
-                (w.company?.trim() ||
-                  w.workEngaged?.trim() ||
-                  w.position?.trim() ||
-                  w.duration?.trim() ||
-                  w.achievements?.trim())
-            )
-          )
-        : [],
+      employerOrInstitution,
+      workExperience: activeWork,
       englishProficiency: profileExt.englishProficiency || null,
       cscaScoreReport: profileExt.cscaScoreReport || null,
       studentInChina: profileExt.studentInChina || 'no',
@@ -3377,7 +4503,12 @@ export async function createAppServer() {
     async (_req, res) => {
       try {
         const [studRows, appRows] = await Promise.all([
-          db.select().from(students).orderBy(desc(students.updatedAt)).limit(250),
+          db
+            .select()
+            .from(students)
+            .where(isNull(students.deletedAt))
+            .orderBy(desc(students.updatedAt))
+            .limit(250),
           db.select().from(applications).orderBy(desc(applications.updatedAt)),
         ]);
 
@@ -3444,31 +4575,52 @@ export async function createAppServer() {
         const rawFields: unknown[] = Array.isArray(req.body?.fields) ? req.body.fields : [];
         const fields: ExtensionPortalFieldInput[] = rawFields
           .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
-          .slice(0, 45)
+          .slice(0, 60)
           .map((f) => ({
-            key: String(f.key || '').trim(),
-            label: String(f.label || '').trim(),
-            tagName: String(f.tagName || 'INPUT').trim(),
-            inputType: String(f.inputType || 'text').trim(),
-            placeholder: typeof f.placeholder === 'string' ? f.placeholder.trim() : '',
+            key: String(f.key || '').trim().slice(0, 40),
+            label: String(f.label || '').trim().slice(0, 180),
+            nameAttr: typeof f.nameAttr === 'string' ? f.nameAttr.trim().slice(0, 120) : '',
+            idAttr: typeof f.idAttr === 'string' ? f.idAttr.trim().slice(0, 120) : '',
+            sectionHeading:
+              typeof f.sectionHeading === 'string' ? f.sectionHeading.trim().slice(0, 120) : '',
+            tagName: String(f.tagName || 'INPUT').trim().slice(0, 32),
+            inputType: String(f.inputType || 'text').trim().slice(0, 32),
+            placeholder: typeof f.placeholder === 'string' ? f.placeholder.trim().slice(0, 140) : '',
+            currentValue: typeof f.currentValue === 'string' ? f.currentValue.trim().slice(0, 140) : '',
+            isDefaultTodayDate: Boolean(f.isDefaultTodayDate),
             options: Array.isArray(f.options)
-              ? f.options.filter((o: unknown): o is string => typeof o === 'string').slice(0, 60)
+              ? f.options
+                  .filter((o: unknown): o is string => typeof o === 'string')
+                  .map((o) => o.slice(0, 140))
+                  .slice(0, 120)
               : undefined,
           }))
-          .filter((f: ExtensionPortalFieldInput) => Boolean(f.key && (f.label || f.placeholder)));
+          .filter((f: ExtensionPortalFieldInput) =>
+            Boolean(f.key && (f.label || f.placeholder || f.nameAttr || f.idAttr))
+          );
 
         if (fields.length === 0) {
-          return res.json({ mappings: [] });
+          return res.json({ mappings: [], skippedLowConfidenceKeys: [], fromCacheCount: 0 });
         }
 
-        const mappings = await mapPortalFieldsWithAI({
+        const rawIntent = typeof req.body?.pageIntent === 'string' ? req.body.pageIntent : '';
+        const pageIntent: PortalPageIntent =
+          rawIntent === 'LOGIN_PAGE' ||
+          rawIntent === 'CREATE_STUDENT_ACCOUNT_PAGE' ||
+          rawIntent === 'SEARCH_OR_LIST_PAGE' ||
+          rawIntent === 'APPLICATION_FORM_PAGE'
+            ? rawIntent
+            : 'APPLICATION_FORM_PAGE';
+
+        const aiRes = await mapPortalFieldsWithAI({
           profile: profile as unknown as Record<string, unknown>,
-          pageTitle: typeof req.body?.pageTitle === 'string' ? req.body.pageTitle : undefined,
-          pageUrl: typeof req.body?.pageUrl === 'string' ? req.body.pageUrl : undefined,
+          pageTitle: typeof req.body?.pageTitle === 'string' ? req.body.pageTitle.slice(0, 200) : undefined,
+          pageUrl: typeof req.body?.pageUrl === 'string' ? req.body.pageUrl.slice(0, 500) : undefined,
+          pageIntent,
           fields,
         });
 
-        return res.json({ mappings });
+        return res.json(aiRes);
       } catch (err) {
         return res.status(500).json({
           error: err instanceof Error ? err.message : 'Failed to analyze portal fields.',
@@ -3546,6 +4698,118 @@ export async function createAppServer() {
       });
     }
   );
+
+  app.post('/api/students/:id/portfolio-key', requireAuth, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid student ID.' });
+    }
+    const found = await db
+      .select({
+        id: students.id,
+        fullName: students.fullName,
+        surname: students.surname,
+        givenName: students.givenName,
+      })
+      .from(students)
+      .where(and(eq(students.id, id), isNull(students.deletedAt)))
+      .limit(1);
+    if (!found[0]) {
+      return res.status(404).json({ error: 'Student portfolio not found.' });
+    }
+
+    const user = req.staffUser!;
+    const ttlSeconds = 90 * 24 * 3600;
+    const key = signPortfolioSyncKey(
+      {
+        studentId: id,
+        uid: user.uid,
+        email: user.email,
+      },
+      ttlSeconds
+    );
+    const host = req.get('host');
+    const protoHeader = (req.get('x-forwarded-proto') || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    const apiOrigin = host ? `${protoHeader}://${host}` : '';
+    const endpoint = apiOrigin ? `${apiOrigin}/api/extension/portfolio-sync` : '/api/extension/portfolio-sync';
+    const directUrl = `${endpoint}?key=${encodeURIComponent(key)}`;
+
+    return res.json({
+      key,
+      studentId: id,
+      fullName:
+        found[0].fullName ||
+        [found[0].surname, found[0].givenName].filter(Boolean).join(' ') ||
+        `Student #${id}`,
+      expiresInSeconds: ttlSeconds,
+      expiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+      endpoint,
+      directUrl,
+    });
+  });
+
+  app.options('/api/extension/portfolio-sync', extensionCors);
+  const handlePortfolioSyncRequest = async (req: express.Request, res: express.Response) => {
+    try {
+      const authHeader = req.headers.authorization;
+      const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const headerKey =
+        typeof req.headers['x-portfolio-key'] === 'string'
+          ? req.headers['x-portfolio-key'].trim()
+          : '';
+      const queryKey = typeof req.query.key === 'string' ? req.query.key.trim() : '';
+      const bodyKey = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
+
+      const rawKey = queryKey || headerKey || bodyKey || bearer;
+      if (!rawKey) {
+        return res.status(401).json({
+          error: 'Portfolio Sync Key is required (pass ?key=pk_..., X-Portfolio-Key header, or Bearer pk_...).',
+        });
+      }
+
+      let targetStudentId: number | null = null;
+      if (rawKey.startsWith('pk_')) {
+        const verified = verifyPortfolioSyncKey(rawKey);
+        if (!verified) {
+          return res.status(401).json({ error: 'Invalid or expired Portfolio Sync Key.' });
+        }
+        targetStudentId = verified.studentId;
+      } else if (rawKey.startsWith('ext_')) {
+        const extPayload = verifyExtensionToken(rawKey);
+        const requestedId = Number(req.query.studentId || req.body?.studentId);
+        if (!extPayload || !Number.isInteger(requestedId) || requestedId <= 0) {
+          return res.status(401).json({
+            error: 'Valid Portfolio Sync Key (pk_...) or extension token + studentId is required.',
+          });
+        }
+        targetStudentId = requestedId;
+      } else {
+        return res.status(401).json({ error: 'Unrecognized Portfolio Sync Key format.' });
+      }
+
+      const payload = await loadAutofillProfileForStudent(targetStudentId);
+      if (!payload) {
+        return res.status(404).json({ error: 'Student portfolio not found.' });
+      }
+
+      return res.json({
+        ok: true,
+        syncedAt: new Date().toISOString(),
+        studentId: payload.studentId,
+        fullName: payload.passport.fullName,
+        passportNumber: payload.passport.passportNumber,
+        portfolio: payload,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to sync student portfolio.',
+      });
+    }
+  };
+  app.get('/api/extension/portfolio-sync', extensionCors, handlePortfolioSyncRequest);
+  app.post('/api/extension/portfolio-sync', extensionCors, handlePortfolioSyncRequest);
 
   // Import multi-page university portal capture from Chrome Extension into CRM Portal Files
   app.options('/api/extension/portal-import', extensionCors);
@@ -3639,7 +4903,7 @@ export async function createAppServer() {
           const existing = await db
             .select()
             .from(students)
-            .where(eq(students.passportNumber, passportClean))
+            .where(and(eq(students.passportNumber, passportClean), isNull(students.deletedAt)))
             .limit(1);
           if (existing[0]) {
             const ex = existing[0];
@@ -4467,7 +5731,7 @@ export async function createAppServer() {
       userRows,
       logRows,
     ] = await Promise.all([
-      db.select({ id: students.id }).from(students),
+      db.select({ id: students.id }).from(students).where(isNull(students.deletedAt)),
       db
         .select({
           id: universities.id,
@@ -4476,7 +5740,10 @@ export async function createAppServer() {
         })
         .from(universities),
       db.select({ id: majors.id }).from(majors),
-      db.select({ id: universityOfflineForms.id }).from(universityOfflineForms),
+      db
+        .select({ id: universityOfflineForms.id })
+        .from(universityOfflineForms)
+        .where(isNull(universityOfflineForms.deletedAt)),
       db.select({ id: educationDurationCache.id }).from(educationDurationCache),
       db.select({ id: users.id }).from(users),
       db.select({ id: auditLogs.id }).from(auditLogs),
@@ -4539,10 +5806,14 @@ export async function createAppServer() {
 
   app.get('/api/control-panel/backup', requireAuth, requireAdmin, async (req, res) => {
     const [studRows, uniRows, majorRows, formRows, durRows, appRows] = await Promise.all([
-      db.select().from(students).orderBy(desc(students.createdAt)),
+      db.select().from(students).where(isNull(students.deletedAt)).orderBy(desc(students.createdAt)),
       db.select().from(universities).orderBy(universities.name),
       db.select().from(majors).orderBy(majors.name),
-      db.select().from(universityOfflineForms).orderBy(universityOfflineForms.id),
+      db
+        .select()
+        .from(universityOfflineForms)
+        .where(isNull(universityOfflineForms.deletedAt))
+        .orderBy(universityOfflineForms.id),
       db.select().from(educationDurationCache).orderBy(educationDurationCache.countryKey),
       db.select().from(applications).orderBy(applications.id),
     ]);
@@ -4607,12 +5878,20 @@ export async function createAppServer() {
   // --- UNIVERSITY OFFLINE FORMS (HIGHLIGHT, ANALYZE & AUTO-FILL) ---
   app.get('/api/offline-forms', requireAuth, async (req, res) => {
     try {
-      const rows = await db
-        .select()
-        .from(universityOfflineForms)
-        .orderBy(desc(universityOfflineForms.updatedAt));
+      const [rows, trashRows] = await Promise.all([
+        db
+          .select()
+          .from(universityOfflineForms)
+          .where(isNull(universityOfflineForms.deletedAt))
+          .orderBy(desc(universityOfflineForms.updatedAt)),
+        db
+          .select({ id: universityOfflineForms.id })
+          .from(universityOfflineForms)
+          .where(isNotNull(universityOfflineForms.deletedAt)),
+      ]);
 
       return res.json({
+        trashCount: trashRows.length,
         forms: rows.map((f) => ({
           id: f.id,
           universityId: f.universityId,
@@ -4642,7 +5921,8 @@ export async function createAppServer() {
 
   function shouldAutoReanalyzeDocxSlots(
     slots: OfflineFormSlot[],
-    fillPrompt?: string
+    fillPrompt?: string,
+    formMeta?: { formTitle?: string; universityName?: string; fileName?: string }
   ): boolean {
     if (!Array.isArray(slots) || slots.length < 6) return true;
     const allowCheckboxes = Boolean(
@@ -4799,10 +6079,112 @@ export async function createAppServer() {
     ) {
       return true;
     }
+    const hasBrokenSlashOrToPrefix = slots.some((s) => {
+      const target = s.docxTargetText || '';
+      const isBlankMarker =
+        target.startsWith('__UNDERLINE_BLANK__') || target.startsWith('__UNDERSCORE_BLANK__');
+      const pref = (s.docxLabelPrefix || '').trim();
+      return (
+        isBlankMarker &&
+        (pref === '/' || /^to$/i.test(pref)) &&
+        typeof s.docxLabelOccurrence !== 'number'
+      );
+    });
+    if (hasBrokenSlashOrToPrefix) {
+      return true;
+    }
+
+    const metaText = `${formMeta?.universityName || ''} ${formMeta?.formTitle || ''} ${formMeta?.fileName || ''}`;
+    const isLnpuMeta = /liaoning|petrochemical|\blnpu\b|辽宁石油化工/i.test(metaText);
+    const hasLnpuLabelClues = slots.some((s) =>
+      /签署日期|study\s+at\s+liaoning|\(\s*parent[\u2019']?s\s*name|（\s*家长姓名|学习时间|学习期限|本人正式授权|护照号/i.test(
+        `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
+      )
+    );
+    const passportCount = slots.filter((s) => s.mappedFieldKey === 'passportNumber').length;
+    const hasStudyStartDay = slots.some((s) => s.mappedFieldKey === 'studyStartDay');
+    const hasFatherId = slots.some((s) => s.mappedFieldKey === 'fatherIdOrPassport');
+    const hasTargetUni = slots.some((s) => s.mappedFieldKey === 'targetUniversity');
+
+    if (
+      slots.some((s) => s.mappedFieldKey === 'fatherNationality') &&
+      slots.some((s) => s.mappedFieldKey === 'sponsorRelation') &&
+      !slots.some((s) => s.mappedFieldKey === 'fatherGender' || s.mappedFieldKey === 'sponsorGenderCheckText') &&
+      slots.filter((s) => s.mappedFieldKey === 'gender').length >= 2
+    ) {
+      return true;
+    }
+    if (
+      isLnpuMeta &&
+      (!hasStudyStartDay || !hasFatherId || hasTargetUni || passportCount >= 4)
+    ) {
+      return true;
+    }
+    if (
+      hasLnpuLabelClues &&
+      (!hasStudyStartDay || !hasFatherId || hasTargetUni || passportCount >= 4)
+    ) {
+      return true;
+    }
+    if (passportCount >= 5 && hasTargetUni) {
+      return true;
+    }
     return false;
   }
 
-  app.get('/api/offline-forms/:id', requireAuth, async (req, res) => {
+  app.get('/api/offline-forms/trash', requireAuth, async (_req, res) => {
+    const trashed = await db
+      .select()
+      .from(universityOfflineForms)
+      .where(isNotNull(universityOfflineForms.deletedAt))
+      .orderBy(desc(universityOfflineForms.deletedAt));
+    const nowMs = Date.now();
+    return res.json({
+      forms: trashed.map((f) => {
+        const deletedMs = f.deletedAt ? f.deletedAt.getTime() : nowMs;
+        const elapsedDays = Math.floor((nowMs - deletedMs) / 86400000);
+        return {
+          id: f.id,
+          universityName: f.universityName,
+          formTitle: f.formTitle,
+          fileName: f.fileName,
+          fileFormat: f.fileFormat,
+          deletedAt: (f.deletedAt || new Date()).toISOString(),
+          daysLeft: Math.max(0, 30 - elapsedDays),
+        };
+      }),
+    });
+  });
+
+  app.post('/api/offline-forms/:id/restore', requireAuth, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid offline form ID.' });
+    }
+    const found = await db
+      .select()
+      .from(universityOfflineForms)
+      .where(and(eq(universityOfflineForms.id, id), isNotNull(universityOfflineForms.deletedAt)))
+      .limit(1);
+    if (!found[0]) {
+      return res.status(404).json({ error: 'Trashed offline form not found.' });
+    }
+    await db
+      .update(universityOfflineForms)
+      .set({ deletedAt: null, deletedByUid: '', updatedAt: new Date() })
+      .where(eq(universityOfflineForms.id, id));
+    await writeAuditLog({
+      actorUid: req.staffUser!.uid,
+      actorEmail: req.staffUser!.email,
+      action: 'OFFLINE_FORM_RESTORED',
+      entityType: 'offline_form',
+      entityId: String(id),
+      details: `Restored offline form "${found[0].formTitle}" from Trash`,
+    });
+    return res.json({ ok: true, restoredId: id });
+  });
+
+  app.delete('/api/offline-forms/:id/permanent', requireAuth, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return res.status(400).json({ error: 'Invalid offline form ID.' });
@@ -4813,15 +6195,63 @@ export async function createAppServer() {
       .where(eq(universityOfflineForms.id, id))
       .limit(1);
     if (!found[0]) {
+      return res.status(404).json({ error: 'Offline form not found.' });
+    }
+    await permanentlyPurgeOfflineForms([id]);
+    await writeAuditLog({
+      actorUid: req.staffUser!.uid,
+      actorEmail: req.staffUser!.email,
+      action: 'OFFLINE_FORM_PERMANENT_DELETED',
+      entityType: 'offline_form',
+      entityId: String(id),
+      details: `Permanently purged offline form "${found[0].formTitle}"`,
+    });
+    return res.json({ ok: true, deletedId: id });
+  });
+
+  app.get('/api/offline-forms/:id', requireAuth, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid offline form ID.' });
+    }
+    const found = await db
+      .select()
+      .from(universityOfflineForms)
+      .where(and(eq(universityOfflineForms.id, id), isNull(universityOfflineForms.deletedAt)))
+      .limit(1);
+    if (!found[0]) {
       return res.status(404).json({ error: 'Offline form template not found.' });
     }
     const f = found[0];
+    let currentSlots = (Array.isArray(f.slotsJson) ? f.slotsJson : []) as OfflineFormSlot[];
     let docxBlocks = undefined;
     if (f.fileFormat === 'docx') {
       try {
         const buf = await fileStorage.getObject(f.storageKey);
         const parsed = await parseDocxFormStructure(buf);
         docxBlocks = parsed.blocks;
+        if (
+          shouldAutoReanalyzeDocxSlots(currentSlots, f.fillPrompt || undefined, {
+            formTitle: f.formTitle,
+            universityName: f.universityName,
+            fileName: f.fileName,
+          })
+        ) {
+          const detected = await autoDetectOfflineFormSpotsWithAI({
+            fileFormat: 'docx',
+            fileBuffer: buf,
+            mimeType: f.mimeType,
+            fileName: f.fileName,
+            fillPrompt: f.fillPrompt || undefined,
+          });
+          if (detected.length > 0) {
+            currentSlots = detected;
+            await db
+              .update(universityOfflineForms)
+              .set({ slotsJson: detected, updatedAt: new Date() })
+              .where(eq(universityOfflineForms.id, f.id));
+          }
+        }
       } catch (err) {
         console.warn('Unable to parse DOCX blocks for offline form', id, err);
       }
@@ -4840,7 +6270,7 @@ export async function createAppServer() {
         storageKey: f.storageKey,
         fileUrl: `/api/documents/file?key=${encodeURIComponent(f.storageKey)}`,
         pageCount: f.pageCount,
-        slots: Array.isArray(f.slotsJson) ? f.slotsJson : [],
+        slots: currentSlots,
         docxBlocks,
         createdByUid: f.createdByUid,
         createdAt: f.createdAt.toISOString(),
@@ -5441,6 +6871,7 @@ export async function createAppServer() {
   app.post('/api/offline-forms/delete-bundle', requireAuth, async (req, res) => {
     const schema = z.object({
       formIds: z.array(z.number().int().positive()).min(1).max(100),
+      permanent: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -5456,21 +6887,27 @@ export async function createAppServer() {
     }
 
     const idsToDelete = found.map((f) => f.id);
-    await db.delete(universityOfflineForms).where(inArray(universityOfflineForms.id, idsToDelete));
-    await Promise.all(
-      found.map((f) => fileStorage.deleteObject(f.storageKey).catch(() => {}))
-    );
+    const permanent = parsed.data.permanent === true || req.query.permanent === 'true';
+
+    if (permanent) {
+      await permanentlyPurgeOfflineForms(idsToDelete);
+    } else {
+      await db
+        .update(universityOfflineForms)
+        .set({ deletedAt: new Date(), deletedByUid: req.staffUser!.uid })
+        .where(inArray(universityOfflineForms.id, idsToDelete));
+    }
 
     await writeAuditLog({
       actorUid: req.staffUser!.uid,
       actorEmail: req.staffUser!.email,
-      action: 'OFFLINE_FORM_BUNDLE_DELETED',
+      action: permanent ? 'OFFLINE_FORM_BUNDLE_PERMANENT_DELETED' : 'OFFLINE_FORM_BUNDLE_TRASHED',
       entityType: 'offline_form',
       entityId: idsToDelete.join(','),
-      details: `Deleted ${found.length} offline form(s) for ${found[0].universityName}`,
+      details: `${permanent ? 'Permanently deleted' : 'Moved to Trash (30d)'} ${found.length} offline form(s) for ${found[0].universityName}`,
     });
 
-    return res.json({ ok: true, deletedIds: idsToDelete });
+    return res.json({ ok: true, deletedIds: idsToDelete, softDeleted: !permanent });
   });
 
   app.delete('/api/offline-forms/:id', requireAuth, async (req, res) => {
@@ -5486,17 +6923,24 @@ export async function createAppServer() {
     if (!found[0]) {
       return res.status(404).json({ error: 'Offline form not found.' });
     }
-    await db.delete(universityOfflineForms).where(eq(universityOfflineForms.id, id));
-    await fileStorage.deleteObject(found[0].storageKey).catch(() => {});
+    const permanent = req.query.permanent === 'true';
+    if (permanent) {
+      await permanentlyPurgeOfflineForms([id]);
+    } else {
+      await db
+        .update(universityOfflineForms)
+        .set({ deletedAt: new Date(), deletedByUid: req.staffUser!.uid })
+        .where(eq(universityOfflineForms.id, id));
+    }
     await writeAuditLog({
       actorUid: req.staffUser!.uid,
       actorEmail: req.staffUser!.email,
-      action: 'OFFLINE_FORM_DELETED',
+      action: permanent ? 'OFFLINE_FORM_PERMANENT_DELETED' : 'OFFLINE_FORM_TRASHED',
       entityType: 'offline_form',
       entityId: String(id),
-      details: `Deleted offline form "${found[0].formTitle}" (${found[0].fileName}) for ${found[0].universityName}`,
+      details: `${permanent ? 'Permanently deleted' : 'Moved to Trash (30d)'} offline form "${found[0].formTitle}" (${found[0].fileName}) for ${found[0].universityName}`,
     });
-    return res.json({ ok: true });
+    return res.json({ ok: true, softDeleted: !permanent });
   });
 
   app.post('/api/offline-forms/:id/fill-preview', requireAuth, async (req, res) => {
@@ -5507,8 +6951,16 @@ export async function createAppServer() {
     }
 
     const [formRows, studentRows, appRows] = await Promise.all([
-      db.select().from(universityOfflineForms).where(eq(universityOfflineForms.id, formId)).limit(1),
-      db.select().from(students).where(eq(students.id, studentId)).limit(1),
+      db
+        .select()
+        .from(universityOfflineForms)
+        .where(and(eq(universityOfflineForms.id, formId), isNull(universityOfflineForms.deletedAt)))
+        .limit(1),
+      db
+        .select()
+        .from(students)
+        .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
+        .limit(1),
       db
         .select()
         .from(applications)
@@ -5522,7 +6974,14 @@ export async function createAppServer() {
     const f = formRows[0];
     const s = studentRows[0];
     let slots = (Array.isArray(f.slotsJson) ? f.slotsJson : []) as OfflineFormSlot[];
-    if (f.fileFormat === 'docx' && shouldAutoReanalyzeDocxSlots(slots, f.fillPrompt || undefined)) {
+    if (
+      f.fileFormat === 'docx' &&
+      shouldAutoReanalyzeDocxSlots(slots, f.fillPrompt || undefined, {
+        formTitle: f.formTitle,
+        universityName: f.universityName,
+        fileName: f.fileName,
+      })
+    ) {
       try {
         const buf = await fileStorage.getObject(f.storageKey);
         const detected = await autoDetectOfflineFormSpotsWithAI({
@@ -5607,8 +7066,16 @@ export async function createAppServer() {
     }
 
     const [formRows, studentRows] = await Promise.all([
-      db.select().from(universityOfflineForms).where(eq(universityOfflineForms.id, formId)).limit(1),
-      db.select().from(students).where(eq(students.id, studentId)).limit(1),
+      db
+        .select()
+        .from(universityOfflineForms)
+        .where(and(eq(universityOfflineForms.id, formId), isNull(universityOfflineForms.deletedAt)))
+        .limit(1),
+      db
+        .select()
+        .from(students)
+        .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
+        .limit(1),
     ]);
     if (!formRows[0]) return res.status(404).json({ error: 'Offline form template not found.' });
     if (!studentRows[0]) return res.status(404).json({ error: 'Student portfolio not found.' });
@@ -5623,7 +7090,14 @@ export async function createAppServer() {
         fileStorage.getObject(f.storageKey),
         db.select().from(studentDocuments).where(eq(studentDocuments.studentId, studentId)),
       ]);
-      if (f.fileFormat === 'docx' && shouldAutoReanalyzeDocxSlots(slots, f.fillPrompt || undefined)) {
+      if (
+        f.fileFormat === 'docx' &&
+        shouldAutoReanalyzeDocxSlots(slots, f.fillPrompt || undefined, {
+          formTitle: f.formTitle,
+          universityName: f.universityName,
+          fileName: f.fileName,
+        })
+      ) {
         try {
           const detected = await autoDetectOfflineFormSpotsWithAI({
             fileFormat: 'docx',
@@ -5720,7 +7194,7 @@ export async function createAppServer() {
     const formRows = await db
       .select()
       .from(universityOfflineForms)
-      .where(inArray(universityOfflineForms.id, formIds))
+      .where(and(inArray(universityOfflineForms.id, formIds), isNull(universityOfflineForms.deletedAt)))
       .orderBy(asc(universityOfflineForms.id));
 
     if (formRows.length === 0) {
@@ -5734,7 +7208,11 @@ export async function createAppServer() {
 
     if (studentId && Number.isInteger(studentId) && studentId > 0) {
       const [studentRows, appRows, docs] = await Promise.all([
-        db.select().from(students).where(eq(students.id, studentId)).limit(1),
+        db
+          .select()
+          .from(students)
+          .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
+          .limit(1),
         db
           .select()
           .from(applications)
@@ -5795,7 +7273,11 @@ export async function createAppServer() {
       const existingSlots = Array.isArray(f.slotsJson) ? (f.slotsJson as OfflineFormSlot[]) : [];
       if (
         f.fileFormat === 'docx' &&
-        shouldAutoReanalyzeDocxSlots(existingSlots, f.fillPrompt || undefined)
+        shouldAutoReanalyzeDocxSlots(existingSlots, f.fillPrompt || undefined, {
+          formTitle: f.formTitle,
+          universityName: f.universityName,
+          fileName: f.fileName,
+        })
       ) {
         try {
           const buf = await fileStorage.getObject(f.storageKey);
@@ -5872,7 +7354,11 @@ export async function createAppServer() {
 
     if (studentId && Number.isInteger(studentId) && studentId > 0) {
       const [studentRows, appRows, docs] = await Promise.all([
-        db.select().from(students).where(eq(students.id, studentId)).limit(1),
+        db
+          .select()
+          .from(students)
+          .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
+          .limit(1),
         db
           .select()
           .from(applications)
@@ -5959,7 +7445,11 @@ export async function createAppServer() {
       const origBuf = await fileStorage.getObject(f.storageKey);
       if (
         f.fileFormat === 'docx' &&
-        shouldAutoReanalyzeDocxSlots(slots, f.fillPrompt || undefined)
+        shouldAutoReanalyzeDocxSlots(slots, f.fillPrompt || undefined, {
+          formTitle: f.formTitle,
+          universityName: f.universityName,
+          fileName: f.fileName,
+        })
       ) {
         try {
           const detected = await autoDetectOfflineFormSpotsWithAI({
@@ -6072,6 +7562,7 @@ export async function createAppServer() {
     const allForms = await db
       .select()
       .from(universityOfflineForms)
+      .where(isNull(universityOfflineForms.deletedAt))
       .orderBy(asc(universityOfflineForms.id));
 
     const matchedForms = findMatchingOfflineFormsForUniversity(
@@ -6132,7 +7623,7 @@ export async function createAppServer() {
     const formRows = await db
       .select()
       .from(universityOfflineForms)
-      .where(inArray(universityOfflineForms.id, formIds))
+      .where(and(inArray(universityOfflineForms.id, formIds), isNull(universityOfflineForms.deletedAt)))
       .orderBy(asc(universityOfflineForms.id));
 
     if (formRows.length === 0) {
@@ -6312,7 +7803,11 @@ export async function createAppServer() {
       }
 
       const [studRows, docRows, appRows] = await Promise.all([
-        db.select().from(students).where(eq(students.id, studentId)).limit(1),
+        db
+          .select()
+          .from(students)
+          .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
+          .limit(1),
         db
           .select()
           .from(studentDocuments)
@@ -6556,6 +8051,17 @@ export async function createAppServer() {
     app.use(vite.middlewares);
   }
 
+  if (process.env.VITEST !== 'true') {
+    const initialTimer = setTimeout(() => {
+      void runStorageAndTrashMaintenance();
+    }, 15_000);
+    initialTimer.unref();
+    const intervalTimer = setInterval(() => {
+      void runStorageAndTrashMaintenance();
+    }, 6 * 3600 * 1000);
+    intervalTimer.unref();
+  }
+
   return app;
 }
 
@@ -6566,6 +8072,6 @@ if (process.env.VITEST !== 'true') {
     });
     server.keepAliveTimeout = 65_000;
     server.headersTimeout = 66_000;
-    server.requestTimeout = 180_000;
+    server.requestTimeout = 300_000;
   });
 }

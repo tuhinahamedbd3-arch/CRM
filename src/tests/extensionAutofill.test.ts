@@ -2,7 +2,14 @@ import vm from 'node:vm';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { generateAutofillExtensionZip } from '../server/extensionBuilder';
-import { deriveCountryCode, deriveUniversityShortCode } from '../server/extensionFieldMapper';
+import {
+  deriveCountryCode,
+  deriveNativeLanguage,
+  derivePortalAccountPassword,
+  deriveUniversityShortCode,
+  resolveFromPortalTemplateCache,
+  saveLearnedPortalMappings,
+} from '../server/extensionFieldMapper';
 
 class MiniElement {
   tagName: string;
@@ -279,7 +286,10 @@ describe('Chrome Extension dynamic multi-row portal autofill & UniApply (v1.4.0)
     expect(contentJs).toContain('fillDynamicSections');
     expect(contentJs).toContain('waitForNewRow');
     expect(contentJs).toContain('runSmartPortalAutoFill');
-    expect(contentJs).toContain('1.4.0');
+    expect(contentJs).toContain('classifyPortalPage');
+    expect(contentJs).toContain('crm-autofill-start-btn');
+    expect(contentJs).toContain('crm-autofill-stop-btn');
+    expect(contentJs).toContain('1.5.0');
   });
 
   it('fills row 0 then clicks section Add and fills newly mounted rows strictly scoped, skipping empty optional sections', async () => {
@@ -818,5 +828,378 @@ describe('Chrome Extension dynamic multi-row portal autofill & UniApply (v1.4.0)
     expect(proxyRes.handled).toBe(true);
     expect(proxyRes.ok).toBe(true);
     expect(proxyRes.data.students[0].fullName).toBe('Test Student');
+  });
+
+  it('derives email-based student portal passwords, native languages, and reuses learned portal templates across students', () => {
+    expect(derivePortalAccountPassword('sultan543@edugmails.com', 'BK5773543')).toBe('Sultan543@123');
+    expect(deriveNativeLanguage('Pakistan').primary).toBe('Urdu');
+    expect(deriveNativeLanguage('Bangladesh').primary).toBe('Bengali');
+
+    const pageUrl = 'https://beihang.cucas.cn/apply/personal-info/1029';
+    const fields = [
+      {
+        key: 'f_1',
+        label: 'Employer or Institution Affiliated',
+        nameAttr: 'work_unit',
+        idAttr: 'work_unit',
+        sectionHeading: 'Basic Information',
+        tagName: 'INPUT',
+        inputType: 'text',
+        placeholder: '',
+      },
+      {
+        key: 'f_2',
+        label: 'Passport Type',
+        nameAttr: 'passport_type',
+        idAttr: 'passport_type',
+        sectionHeading: 'Basic Information',
+        tagName: 'SELECT',
+        inputType: 'select-one',
+        options: ['Please select', 'Ordinary Passport', 'Diplomatic Passport'],
+      },
+    ];
+
+    saveLearnedPortalMappings({
+      pageUrl,
+      pageIntent: 'APPLICATION_FORM_PAGE',
+      fields,
+      mappings: [
+        {
+          key: 'f_1',
+          value: 'LAHORE GRAMMAR SCHOOL',
+          profilePath: 'employerOrInstitution',
+          confidence: 0.96,
+        },
+        {
+          key: 'f_2',
+          value: 'Ordinary Passport',
+          profilePath: 'passport.passportType',
+          confidence: 0.99,
+        },
+      ],
+    });
+
+    const cachedHit = resolveFromPortalTemplateCache({
+      pageUrl: 'https://beihang.cucas.cn/apply/personal-info/2099',
+      pageIntent: 'APPLICATION_FORM_PAGE',
+      fields,
+      profile: {
+        passport: { passportType: 'Ordinary Passport' },
+        employerOrInstitution: 'DHAKA COLLEGE',
+      },
+    });
+
+    expect(cachedHit.remainingFields).toHaveLength(0);
+    expect(cachedHit.matched).toEqual([
+      expect.objectContaining({ key: 'f_1', value: 'DHAKA COLLEGE', fromCache: true }),
+      expect.objectContaining({ key: 'f_2', value: 'Ordinary Passport', fromCache: true }),
+    ]);
+  });
+
+  it('handles Beihang Add Students, Student List Search, and Personal Info without leaking login credentials or Chinese Name', async () => {
+    const contentJs = await loadContentJsFromZip();
+
+    function buildSandbox(doc: unknown, locHref: string) {
+      let msgHandler: ((msg: unknown, s: unknown, cb: (r: unknown) => void) => unknown) | null = null;
+      const win: Record<string, unknown> = {
+        top: null as unknown,
+        self: null as unknown,
+        location: { origin: 'https://beihang.cucas.cn', href: locHref, hash: '' },
+        getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+        addEventListener: () => {},
+        postMessage: () => {},
+      };
+      win.top = win;
+      win.self = win;
+      const sandbox: Record<string, unknown> = {
+        window: win,
+        document: doc,
+        CSS: { escape: (s: string) => s },
+        URLSearchParams,
+        Event: class {
+          type: string;
+          constructor(type: string) {
+            this.type = type;
+          }
+        },
+        KeyboardEvent: class {
+          type: string;
+          constructor(type: string) {
+            this.type = type;
+          }
+        },
+        HTMLInputElement: function HTMLInputElement() {},
+        HTMLTextAreaElement: function HTMLTextAreaElement() {},
+        HTMLSelectElement: function HTMLSelectElement() {},
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        chrome: {
+          runtime: {
+            onMessage: { addListener: (fn: typeof msgHandler) => { msgHandler = fn; } },
+            sendMessage: (_m: unknown, cb?: (r: unknown) => void) => cb && cb({ ok: true, mappings: [] }),
+            lastError: null,
+          },
+          storage: {
+            local: {
+              get: (_k: unknown, cb: (r: Record<string, unknown>) => void) => cb({}),
+              set: (_v: unknown, cb?: () => void) => cb && cb(),
+            },
+          },
+        },
+      };
+      vm.createContext(sandbox);
+      vm.runInContext(contentJs, sandbox);
+      return () => msgHandler!;
+    }
+
+    const sampleProfile = {
+      passport: {
+        surname: 'SULTAN',
+        givenName: 'NAJWA ATIF',
+        fullName: 'SULTAN NAJWA ATIF',
+        passportNumber: 'BK5773543',
+        passportType: 'Ordinary Passport',
+        expiryDate: '2029-05-18',
+        gender: 'FEMALE',
+        nationality: 'PAKISTANI',
+        country: 'PAKISTAN',
+        nativeLanguage: 'Urdu',
+        currentOccupation: 'STUDENT',
+      },
+      contact: {
+        email: 'sultan543@edugmails.com',
+        generatedPortalPassword: 'Sultan543@123',
+      },
+      education: {
+        institutionName: 'BEACONHOUSE SCHOOL SYSTEM',
+        highestDegree: 'SENIOR HIGH',
+        seniorHigh: {
+          schoolName: 'BEACONHOUSE SCHOOL SYSTEM',
+          startDate: '2022-09-01',
+          endDate: '2025-06-30',
+          educationStatus: 'SENIOR HIGH',
+        },
+      },
+      employerOrInstitution: 'BEACONHOUSE SCHOOL SYSTEM',
+      referee: { name: 'MALISHAEDU' },
+    };
+    const appData = {
+      studentId: 9,
+      universityName: 'Beihang University',
+      credentials: { username: 'MalishaEdu', password: 'MalishaEdu123@3' },
+    };
+
+    // 1. Add Students page
+    {
+      const htmlEl = new MiniElement('html');
+      const body = new MiniElement('body');
+      htmlEl.appendChild(body);
+      const h1 = new MiniElement('h1');
+      h1.textContent = 'Add students';
+      body.appendChild(h1);
+      const tbl = new MiniElement('table');
+      body.appendChild(tbl);
+
+      const addRow = (lbl: string, inputAttrs: Record<string, string>, isSelect = false) => {
+        const tr = new MiniElement('tr');
+        const tdL = new MiniElement('td');
+        tdL.textContent = lbl;
+        const tdV = new MiniElement('td');
+        const ctrl = new MiniElement(isSelect ? 'select' : 'input', inputAttrs);
+        if (isSelect) {
+          for (const [v, t] of [['', 'Please select'], ['PK', 'Pakistan'], ['BD', 'Bangladesh']]) {
+            const o = new MiniElement('option', { value: v });
+            o.textContent = t;
+            ctrl.appendChild(o);
+          }
+        }
+        tdV.appendChild(ctrl);
+        tr.appendChild(tdL);
+        tr.appendChild(tdV);
+        tbl.appendChild(tr);
+        return ctrl;
+      };
+
+      const inpSur = addRow('* surname:', { type: 'text', name: 'surname' });
+      const inpName = addRow('* name:', { type: 'text', name: 'name' });
+      const inpEmail = addRow('* Account (email):', { type: 'text', name: 'email' });
+      const inpPass = addRow('* password:', { type: 'password', name: 'password' });
+      const selCountry = addRow('Country of Citizenship', { name: 'country' }, true);
+      const inpPassNo = addRow('Passport number:', { type: 'text', name: 'passport_no' });
+
+      const doc = {
+        title: 'Add students - Beihang',
+        documentElement: htmlEl,
+        body,
+        getElementById: (id: string) => htmlEl.querySelector(`#${id}`),
+        querySelectorAll: (sel: string) => htmlEl.querySelectorAll(sel),
+        querySelector: (sel: string) => htmlEl.querySelector(sel),
+        createElement: (tag: string) => new MiniElement(tag),
+      };
+      const getHandler = buildSandbox(doc, 'https://beihang.cucas.cn/manage/student/add');
+      await new Promise((r) =>
+        getHandler()(
+          { type: 'CRM_RUN_PAGE_AUTOFILL', profileData: sampleProfile, appData },
+          {},
+          r
+        )
+      );
+
+      expect(inpSur.value).toBe('SULTAN');
+      expect(inpName.value).toBe('NAJWA ATIF');
+      expect(inpEmail.value).toBe('sultan543@edugmails.com');
+      expect(inpPass.value).toBe('Sultan543@123');
+      expect(selCountry.value).toBe('PK');
+      expect(inpPassNo.value).toBe('BK5773543');
+      expect(htmlEl.querySelector('#crm-autofill-start-btn')).not.toBeNull();
+      expect(htmlEl.querySelector('#crm-autofill-stop-btn')).not.toBeNull();
+    }
+
+    // 2. Student List Search page
+    {
+      const htmlEl = new MiniElement('html');
+      const body = new MiniElement('body');
+      htmlEl.appendChild(body);
+      const h1 = new MiniElement('h1');
+      h1.textContent = 'Student list';
+      body.appendChild(h1);
+      const searchLbl = new MiniElement('label', { for: 'list_search' });
+      searchLbl.textContent = 'search:';
+      const searchInp = new MiniElement('input', { id: 'list_search', type: 'text', name: 'search' });
+      body.appendChild(searchLbl);
+      body.appendChild(searchInp);
+      const tbl = new MiniElement('table');
+      const tr = new MiniElement('tr');
+      const th = new MiniElement('th');
+      th.textContent = 'Passport number';
+      tr.appendChild(th);
+      tbl.appendChild(tr);
+      body.appendChild(tbl);
+
+      const doc = {
+        title: 'Student list - Beihang',
+        documentElement: htmlEl,
+        body,
+        getElementById: (id: string) => htmlEl.querySelector(`#${id}`),
+        querySelectorAll: (sel: string) => htmlEl.querySelectorAll(sel),
+        querySelector: (sel: string) => htmlEl.querySelector(sel),
+        createElement: (tag: string) => new MiniElement(tag),
+      };
+      const getHandler = buildSandbox(doc, 'https://beihang.cucas.cn/manage/student/list');
+      await new Promise((r) =>
+        getHandler()(
+          { type: 'CRM_RUN_PAGE_AUTOFILL', profileData: sampleProfile, appData },
+          {},
+          r
+        )
+      );
+      expect(searchInp.value).toBe('BK5773543');
+    }
+
+    // 3. Personal Information page (even with stale agency leaks or today's default date)
+    {
+      const htmlEl = new MiniElement('html');
+      const body = new MiniElement('body');
+      htmlEl.appendChild(body);
+      const h2 = new MiniElement('h2');
+      h2.textContent = 'Personal Information';
+      body.appendChild(h2);
+      const tbl = new MiniElement('table');
+      body.appendChild(tbl);
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const makeField = (lbl: string, tag: 'input' | 'select', attrs: Record<string, string>, opts?: Array<[string, string]>) => {
+        const tr = new MiniElement('tr');
+        const th = new MiniElement('th');
+        th.textContent = lbl;
+        const td = new MiniElement('td');
+        const el = new MiniElement(tag, attrs);
+        if (opts) {
+          for (const [v, t] of opts) {
+            const o = new MiniElement('option', { value: v });
+            o.textContent = t;
+            el.appendChild(o);
+          }
+        }
+        td.appendChild(el);
+        tr.appendChild(th);
+        tr.appendChild(td);
+        tbl.appendChild(tr);
+        return el;
+      };
+
+      const fFamily = makeField('*Family Name', 'input', { type: 'text', name: 'family_name' });
+      fFamily.value = 'MALISHAEDU'; // stale leak should be overwritten
+      const fPassNo = makeField('*Passport Number', 'input', { type: 'text', name: 'passport_no' });
+      fPassNo.value = 'MalishaEdu123@3'; // stale leak should be overwritten
+      const fExp = makeField('*Passport Expiration Date', 'input', { type: 'text', name: 'passport_exp' });
+      fExp.value = todayStr; // portal default today date should be overwritten
+      const fPassType = makeField('*Passport Type', 'select', { name: 'passport_type' }, [
+        ['', '...Please select...'],
+        ['1', 'Ordinary Passport'],
+      ]);
+      const fChinese = makeField('Chinese Name', 'input', { type: 'text', name: 'chinese_name' });
+      const fLang = makeField('*Native Language', 'select', { name: 'native_lang' }, [
+        ['', '...Please select...'],
+        ['ur', 'Urdu'],
+        ['en', 'English'],
+      ]);
+      const fEduLvl = makeField('*Highest Level of Education', 'select', { name: 'highest_edu' }, [
+        ['', '...Please select...'],
+        ['sh', 'Senior High School'],
+      ]);
+      const fOcc = makeField('*Occupation', 'select', { name: 'occupation' }, [
+        ['', '...Please select...'],
+        ['stu', 'Student'],
+      ]);
+      const fSchool = makeField('*School of Graduation', 'input', { type: 'text', placeholder: 'School of Graduation' });
+      const fEmployer = makeField('*Employer or Institution Affiliated', 'input', { type: 'text', placeholder: 'Employer or Institution Affiliated' });
+
+      // Dual From/To school duration in a single <td>
+      const trDur = new MiniElement('tr');
+      const thDur = new MiniElement('th');
+      thDur.textContent = 'The school time of your highest degree obtained';
+      const tdDur = new MiniElement('td');
+      const fFrom = new MiniElement('input', { type: 'text', placeholder: 'From' });
+      const fTo = new MiniElement('input', { type: 'text', placeholder: 'To' });
+      tdDur.appendChild(fFrom);
+      tdDur.appendChild(fTo);
+      trDur.appendChild(thDur);
+      trDur.appendChild(tdDur);
+      tbl.appendChild(trDur);
+
+      const doc = {
+        title: 'Personal Information - Beihang',
+        documentElement: htmlEl,
+        body,
+        getElementById: (id: string) => htmlEl.querySelector(`#${id}`),
+        querySelectorAll: (sel: string) => htmlEl.querySelectorAll(sel),
+        querySelector: (sel: string) => htmlEl.querySelector(sel),
+        createElement: (tag: string) => new MiniElement(tag),
+      };
+      const getHandler = buildSandbox(doc, 'https://beihang.cucas.cn/apply/personal');
+      await new Promise((r) =>
+        getHandler()(
+          { type: 'CRM_RUN_PAGE_AUTOFILL', profileData: sampleProfile, appData },
+          {},
+          r
+        )
+      );
+
+      expect(fFamily.value).toBe('SULTAN');
+      expect(fPassNo.value).toBe('BK5773543');
+      expect(fExp.value).toBe('2029-05-18');
+      expect(fPassType.value).toBe('1');
+      expect(fChinese.value).toBe('');
+      expect(fLang.value).toBe('ur');
+      expect(fEduLvl.value).toBe('sh');
+      expect(fOcc.value).toBe('stu');
+      expect(fSchool.value).toBe('BEACONHOUSE SCHOOL SYSTEM');
+      expect(fEmployer.value).toBe('BEACONHOUSE SCHOOL SYSTEM');
+      expect(fFrom.value).toBe('2022-09-01');
+      expect(fTo.value).toBe('2025-06-30');
+    }
   });
 });

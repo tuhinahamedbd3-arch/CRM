@@ -150,15 +150,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const resp = await fetch(url, { ...init, headers });
       const text = await resp.text();
       let payload: Record<string, unknown> = {};
+      const trimmedText = text.trim();
+      const looksLikeHtml =
+        trimmedText.startsWith('<!DOCTYPE') ||
+        trimmedText.startsWith('<!doctype') ||
+        trimmedText.startsWith('<html');
       try {
-        payload = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+        payload = trimmedText && !looksLikeHtml ? (JSON.parse(trimmedText) as Record<string, unknown>) : {};
       } catch {
-        payload = { error: text || 'Unexpected response format' };
+        payload = {
+          error: resp.status >= 500
+            ? `Server temporarily unavailable (${resp.status})`
+            : trimmedText || 'Unexpected response format',
+        };
+      }
+      if (looksLikeHtml && !resp.ok) {
+        payload = { error: `Server temporarily unavailable (${resp.status})` };
       }
 
       if (!resp.ok) {
         throw new Error(
-          typeof payload.error === 'string'
+          typeof payload.error === 'string' && payload.error.trim()
             ? payload.error
             : `Request failed (${resp.status})`
         );

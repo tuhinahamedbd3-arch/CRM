@@ -18,12 +18,18 @@ import {
 import ExcelJS from 'exceljs';
 import jpeg from 'jpeg-js';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import JSZip from 'jszip';
 import { PNG } from 'pngjs';
 import zlib from 'node:zlib';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { signPortfolioSyncKey, verifyPortfolioSyncKey } from '../server/crypto.ts';
 import { runFieldResolutionEngine } from '../server/fieldResolutionEngine.ts';
+import { prepareDocumentPartsForExtraction } from '../server/llmProvider.ts';
+import { ScanQueueManager } from '../server/scanQueue.ts';
+import { LocalDiskStorage } from '../server/storage.ts';
 import {
   applyFieldOverridesToContext,
   applyPermanentOfflineFormRulesToSlots,
@@ -511,7 +517,7 @@ describe('Field Resolution Engine (Primary + Concurrent Gap-Filling + Conflict +
     expect(out.portfolioProfile.familyMembers[0].organization).toBe('SELF EMPLOYED');
   });
 
-  it('cascades Senior High certificate to Junior High via Scholaro with GENERAL HIGH major and falls back missing address to Place of Birth, Country with 00000 zip', async () => {
+  it('cascades Senior High certificate to Junior High via Scholaro keeping missing major blank and falls back missing address to Place of Birth, Country with 00000 zip', async () => {
     const fb = buildFallbackAddressFromBirthplace('SETTAT / MAROC', 'MOROCCAN');
     expect(fb).toEqual({
       address: 'SETTAT, MOROCCO',
@@ -527,10 +533,10 @@ describe('Field Resolution Engine (Primary + Concurrent Gap-Filling + Conflict +
       eduLevel: 'senior_high',
       countryOrNationality: 'MOROCCAN',
     });
-    expect(cascaded.seniorRow.major).toBe('GENERAL HIGH');
+    expect(cascaded.seniorRow.major).toBe('');
     expect(cascaded.juniorRow.universityName).toBe('GROUPE SCOLAIRE EL WAHA');
     expect(cascaded.juniorRow.studyDuration).toBe('2020-09-01 TO 2023-06-30');
-    expect(cascaded.juniorRow.major).toBe('GENERAL HIGH');
+    expect(cascaded.juniorRow.major).toBe('');
 
     const noAddressExtractor: IMultimodalExtractor = {
       async classifyDocument(doc) {
@@ -584,17 +590,19 @@ describe('Field Resolution Engine (Primary + Concurrent Gap-Filling + Conflict +
     );
 
     expect(out.fields.address.value).toBe('TRIPOLI, LIBYA');
+    expect(out.fields.subjectMajor.value).toBeNull();
+    expect(out.fields.subjectMajor.status).toBe('OK');
     expect(out.portfolioProfile.addressZip).toBe('00000');
     expect(out.portfolioProfile.educationHistory[0]).toEqual({
       universityName: 'NATIONAL CENTER FOR EXAMINATIONS',
       studyDuration: '2021-09-01 TO 2024-06-30',
-      major: 'GENERAL HIGH',
+      major: '',
       educationStatus: 'SENIOR HIGH',
     });
     expect(out.portfolioProfile.educationHistory[1]).toEqual({
       universityName: 'NATIONAL CENTER FOR EXAMINATIONS',
       studyDuration: '2018-09-01 TO 2021-06-30',
-      major: 'GENERAL HIGH',
+      major: '',
       educationStatus: 'JUNIOR HIGH',
     });
   });
@@ -3812,10 +3820,12 @@ describe('Beihang University 5-Form Autofill Rules & Non-White Photo Background 
 });
 
 describe('Control Panel Runtime Config & Threshold Upgrades', () => {
-  it('merges, upgrades, and restores Control Panel settings including AI engine, referee, rules, and custom compliance alert months', () => {
+  it('merges, upgrades, and restores Control Panel settings including AI engine, referee, rules, heroTheme, and custom compliance alert months', () => {
     const merged = mergeControlConfig({
       agencyName: 'Global Admissions Hub',
       agencySubtitle: 'Control Command',
+      heroTheme: 'blood_drop',
+      heroFlagCountries: ['bd', 'cn', 'tr'],
       referee: {
         ...DEFAULT_REFEREE_PROFILE,
         name: 'UPGRADED AGENCY',
@@ -3825,9 +3835,11 @@ describe('Control Panel Runtime Config & Threshold Upgrades', () => {
         provider: 'openai',
         primaryModel: 'gpt-4.1',
         fallbackModel: 'gpt-4o-mini',
-        maxConcurrency: 25, // clamped cleanly to 12
+        maxConcurrency: 25, // clamped cleanly to 20
         fastLiteClassification: false,
+        hybridMultiEngine: false,
         autoPhotoWhiteBg: false,
+        keepPhotoOnlyAfterSave: false,
       },
       compliance: {
         medicalAlertMonths: 5,
@@ -3848,17 +3860,42 @@ describe('Control Panel Runtime Config & Threshold Upgrades', () => {
     });
 
     expect(merged.agencyName).toBe('Global Admissions Hub');
+    expect(merged.heroTheme).toBe('blood_drop');
+    expect(merged.heroFlagCountries).toEqual(['BD', 'CN', 'TR']);
     expect(merged.aiEngine.provider).toBe('openai');
-    expect(merged.aiEngine.maxConcurrency).toBe(12);
+    expect(merged.aiEngine.maxConcurrency).toBe(20);
     expect(merged.aiEngine.autoPhotoWhiteBg).toBe(false);
     expect(merged.compliance.medicalAlertMonths).toBe(5);
     expect(merged.offlineFormRules.some((r) => r.id === 'custom_rule_1')).toBe(true);
 
+    // Auto-migrates legacy Gemini model names saved in old DB records
+    const migratedGemini = mergeControlConfig({
+      aiEngine: {
+        provider: 'gemini',
+        primaryModel: 'gemini-3.1-flash-lite',
+        fallbackModel: 'gemini-2.5-flash',
+        maxConcurrency: 16,
+        fastLiteClassification: true,
+        hybridMultiEngine: true,
+        autoPhotoWhiteBg: true,
+        keepPhotoOnlyAfterSave: true,
+      },
+    });
+    expect(migratedGemini.aiEngine.primaryModel).toBe('gemini-3.5-flash-lite');
+    expect(migratedGemini.aiEngine.fallbackModel).toBe('gemini-4-hydrogen');
+    expect(migratedGemini.aiEngine.maxConcurrency).toBe(16);
+
     // Runtime store applies and restores cleanly
     setRuntimeCrmConfig(merged);
     expect(getRuntimeCrmConfig().referee.name).toBe('UPGRADED AGENCY');
+    expect(getRuntimeCrmConfig().heroTheme).toBe('blood_drop');
+    const flagBurstConfig = mergeControlConfig({ heroTheme: 'flag_balls' });
+    expect(flagBurstConfig.heroTheme).toBe('flag_balls');
+    const chinaAdmissionConfig = mergeControlConfig({ heroTheme: 'china_admission' });
+    expect(chinaAdmissionConfig.heroTheme).toBe('china_admission');
     setRuntimeCrmConfig(DEFAULT_CRM_CONTROL_CONFIG);
     expect(getRuntimeCrmConfig().referee.name).toBe(DEFAULT_REFEREE_PROFILE.name);
+    expect(getRuntimeCrmConfig().heroTheme).toBe('neon_globe');
 
     // Custom 5-month alert window flags a document expiring in ~4 months
     const customAlert = evaluateDocumentValidity({
@@ -4190,9 +4227,768 @@ describe('Youjiang Medical University Highlighted DOCX Preservation & Auto-Fill 
     expect(splitPlain).toMatch(/2005\s*年\/YY\s*03\s*月\/MM\s*19\s*日\/DD/);
     expect(splitPlain).toMatch(/2021\s*年\/YY\s*09\s*月\/MM\s*to\s*2023\s*年\/YY\s*06\s*月\/MM/);
   });
+
+  it('signs and verifies scoped Portfolio Sync Keys and rejects tampered or expired keys', () => {
+    const key = signPortfolioSyncKey({
+      studentId: 42,
+      uid: 'staff_1',
+      email: 'staff@crm.local',
+    });
+    expect(key.startsWith('pk_')).toBe(true);
+
+    const verified = verifyPortfolioSyncKey(key);
+    expect(verified).not.toBeNull();
+    expect(verified?.studentId).toBe(42);
+    expect(verified?.scope).toBe('portfolio_sync');
+
+    // Tampering rejects cleanly
+    const tampered = `${key.slice(0, -1)}${key.endsWith('a') ? 'b' : 'a'}`;
+    expect(verifyPortfolioSyncKey(tampered)).toBeNull();
+
+    // Expired key rejects cleanly
+    const expired = signPortfolioSyncKey(
+      { studentId: 42, uid: 'staff_1', email: 'staff@crm.local' },
+      -10
+    );
+    expect(verifyPortfolioSyncKey(expired)).toBeNull();
+  });
+
+  it('prioritizes A-Level (Senior High) over O-Level (Junior High), strips leading "of ", and leaves unprinted Subject/Major cleanly blank', async () => {
+    expect(classifyDocumentFromFilename('2.1 A level certificates.pdf')).toBe('Certificate');
+    expect(classifyDocumentFromFilename('2.2 O Level Certificate.pdf')).toBe('Certificate');
+    expect(normalizeEducationLevel('O Level')).toBe('junior_high');
+    expect(normalizeEducationLevel('A Level')).toBe('senior_high');
+
+    const gceExtractor: IMultimodalExtractor = {
+      async classifyDocument(doc) {
+        return classifyDocumentFromFilename(doc.fileName) || 'Other';
+      },
+      async extractPrimaryDocument(doc, resolvedType) {
+        if (resolvedType === 'Passport') {
+          return {
+            passportNumber: 'PK884411',
+            surname: 'SULTAN',
+            givenName: 'NAJWA ATIF',
+            nationality: 'PAKISTANI',
+            country: 'PAKISTAN',
+            placeOfBirth: 'KARACHI',
+            dateOfBirth: '2006-05-10',
+            passportIssueDate: '2022-01-01',
+            passportExpiryDate: '2032-01-01',
+          };
+        }
+        // Upload O-Level BEFORE A-Level to verify academic rank beats upload order
+        if (doc.fileName.includes('O Level')) {
+          return {
+            institutionName: 'of THE LYCEUM SCHOOL KARACHI',
+            subjectMajor: null,
+            educationLevel: 'junior_high',
+            graduationOrEndDate: '2023-06-30',
+          };
+        }
+        if (doc.fileName.includes('A level')) {
+          return {
+            institutionName: 'of THE LYCEUM SCHOOL KARACHI',
+            subjectMajor: null,
+            educationLevel: 'senior_high',
+            graduationOrEndDate: '2024-06-30',
+          };
+        }
+        return {};
+      },
+      async extractGapFields() {
+        return [];
+      },
+    };
+
+    const out = await runFieldResolutionEngine(
+      [
+        { tempId: 'p1', fileName: '1.Passport.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('a'), requestedType: 'Auto-detect' },
+        { tempId: 'o1', fileName: '2.2 O Level Certificate.pdf', mimeType: 'application/pdf', buffer: Buffer.from('b'), requestedType: 'Auto-detect' },
+        { tempId: 'a1', fileName: '2.1 A level certificates.pdf', mimeType: 'application/pdf', buffer: Buffer.from('c'), requestedType: 'Auto-detect' },
+      ],
+      gceExtractor
+    );
+
+    expect(out.fields.institutionName.value).toBe('THE LYCEUM SCHOOL KARACHI');
+    expect(out.fields.subjectMajor.value).toBeNull();
+    expect(out.fields.subjectMajor.status).toBe('OK');
+    expect(out.fields.duration.value).toBe('2022-09-01 to 2024-06-30');
+    expect(out.portfolioProfile.educationHistory[0]).toEqual({
+      universityName: 'THE LYCEUM SCHOOL KARACHI',
+      studyDuration: '2022-09-01 TO 2024-06-30',
+      major: '',
+      educationStatus: 'SENIOR HIGH',
+    });
+    expect(out.portfolioProfile.educationHistory[1]).toEqual({
+      universityName: 'THE LYCEUM SCHOOL KARACHI',
+      studyDuration: '2020-09-01 TO 2023-06-30',
+      major: '',
+      educationStatus: 'JUNIOR HIGH',
+    });
+
+    const copyText = formatScanCopyText({
+      valuesByKey: Object.fromEntries(
+        Object.entries(out.fields).map(([k, f]) => [k, f.value])
+      ),
+      juniorHighDuration: out.portfolioProfile.educationHistory[1]?.studyDuration,
+    });
+    expect(copyText).not.toContain('GENERAL HIGH');
+    expect(copyText).toContain('THE LYCEUM SCHOOL KARACHI\n\n2022-09-01 to 2024-06-30');
+  });
+
+  it('handles full Masters > Honours/Bachelor > Senior High > Junior High academic tier hierarchy cleanly', async () => {
+    expect(classifyDocumentFromFilename('3.1 BSc Honours Transcript.pdf')).toBe('Transcript');
+    expect(classifyDocumentFromFilename('4.1 Masters Degree Certificate.pdf')).toBe('Certificate');
+    expect(normalizeEducationLevel('BSc Honours')).toBe('bachelor');
+    expect(normalizeEducationLevel('Masters Degree')).toBe('master');
+
+    const gradExtractor: IMultimodalExtractor = {
+      async classifyDocument(doc) {
+        return classifyDocumentFromFilename(doc.fileName) || 'Other';
+      },
+      async extractPrimaryDocument(doc, resolvedType) {
+        if (resolvedType === 'Passport') {
+          return {
+            passportNumber: 'BD991122',
+            surname: 'KARIM',
+            givenName: 'TANVIR',
+            nationality: 'BANGLADESHI',
+            country: 'BANGLADESH',
+            placeOfBirth: 'DHAKA',
+            dateOfBirth: '1999-04-12',
+            passportIssueDate: '2022-01-01',
+            passportExpiryDate: '2032-01-01',
+          };
+        }
+        if (doc.fileName.includes('HSC')) {
+          return {
+            institutionName: 'DHAKA COLLEGE',
+            subjectMajor: 'SCIENCE',
+            educationLevel: 'senior_high',
+            graduationOrEndDate: '2018-06-30',
+          };
+        }
+        if (doc.fileName.includes('Honours')) {
+          return {
+            institutionName: 'UNIVERSITY OF DHAKA',
+            subjectMajor: 'COMPUTER SCIENCE',
+            educationLevel: 'bachelor',
+            explicitStartDate: '2019-01-15',
+            graduationOrEndDate: '2023-06-30',
+          };
+        }
+        if (doc.fileName.includes('Masters')) {
+          return {
+            institutionName: 'BUET',
+            subjectMajor: 'ARTIFICIAL INTELLIGENCE',
+            educationLevel: 'master',
+            explicitStartDate: '2023-09-01',
+            graduationOrEndDate: '2025-07-31',
+          };
+        }
+        return {};
+      },
+      async extractGapFields() {
+        return [];
+      },
+    };
+
+    const out = await runFieldResolutionEngine(
+      [
+        { tempId: 'p1', fileName: '1.Passport.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('a'), requestedType: 'Auto-detect' },
+        { tempId: 's1', fileName: '2.1 HSC Certificate.pdf', mimeType: 'application/pdf', buffer: Buffer.from('b'), requestedType: 'Auto-detect' },
+        { tempId: 'b1', fileName: '3.1 BSc Honours Transcript.pdf', mimeType: 'application/pdf', buffer: Buffer.from('c'), requestedType: 'Auto-detect' },
+        { tempId: 'm1', fileName: '4.1 Masters Degree Certificate.pdf', mimeType: 'application/pdf', buffer: Buffer.from('d'), requestedType: 'Auto-detect' },
+      ],
+      gradExtractor
+    );
+
+    expect(out.fields.institutionName.value).toBe('BUET');
+    expect(out.fields.subjectMajor.value).toBe('ARTIFICIAL INTELLIGENCE');
+    expect(out.fields.duration.value).toBe('2023-09-01 to 2025-07-31');
+    expect(out.portfolioProfile.educationHistory.map((r) => r.educationStatus)).toEqual([
+      'MASTER',
+      'BACHELOR',
+      'SENIOR HIGH',
+      'JUNIOR HIGH',
+    ]);
+    expect(out.portfolioProfile.educationHistory[0].universityName).toBe('BUET');
+    expect(out.portfolioProfile.educationHistory[1].universityName).toBe('UNIVERSITY OF DHAKA');
+    expect(out.portfolioProfile.educationHistory[2].universityName).toBe('DHAKA COLLEGE');
+  });
 });
 
+describe('Resilient Persistent ScanQueue Recovery Across Server Restarts', () => {
+  it('retrieves completed scan results and auto-resumes mid-scan jobs on a fresh ScanQueueManager instance', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-scanqueue-test-'));
+    const storageDir = path.join(tmpRoot, 'files');
+    const jobDir = path.join(tmpRoot, 'jobs');
+    const diskStorage = new LocalDiskStorage(storageDir);
 
+    const mockExtractorFactory = () =>
+      ({
+        async classifyDocument(doc: DocumentInputPayload) {
+          return doc.requestedType === 'Auto-detect' ? 'Passport' : doc.requestedType;
+        },
+        async extractPrimaryDocument() {
+          return {
+            passportNumber: 'RECOVER999',
+            surname: 'HASAN',
+            givenName: 'MEHEDI',
+            nationality: 'BANGLADESHI',
+            placeOfBirth: 'DHAKA',
+            dateOfBirth: '2002-05-10',
+            passportIssueDate: '2023-01-01',
+            passportExpiryDate: '2033-01-01',
+          };
+        },
+        async extractGapFields() {
+          return [];
+        },
+      }) satisfies IMultimodalExtractor;
 
+    try {
+      const storedDoc = await diskStorage.putObject(
+        Buffer.from('mock-passport-image'),
+        '1.Passport.jpg',
+        'scans'
+      );
 
+      // 1. Complete a job on instance A, then verify fresh instance B reads completed result seamlessly
+      const instanceA = new ScanQueueManager({
+        jobDir,
+        storage: diskStorage,
+        extractorFactory: mockExtractorFactory,
+        enableDb: false,
+      });
+
+      const jobId = await instanceA.enqueueJob('staff-1', [
+        {
+          tempId: 't1',
+          fileName: '1.Passport.jpg',
+          mimeType: 'image/jpeg',
+          buffer: Buffer.from('mock-passport-image'),
+          requestedType: 'Passport',
+          storageKey: storedDoc.storageKey,
+          previewUrl: '/api/documents/file?key=test',
+        },
+      ]);
+
+      for (let i = 0; i < 40; i += 1) {
+        if (instanceA.getJob(jobId)?.status === 'completed') break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(instanceA.getJob(jobId)?.status).toBe('completed');
+
+      const instanceB = new ScanQueueManager({
+        jobDir,
+        storage: diskStorage,
+        extractorFactory: mockExtractorFactory,
+        enableDb: false,
+      });
+
+      // RAM is empty on fresh instanceB, yet getOrRecoverJob restores full result cleanly
+      expect(instanceB.getJob(jobId)).toBeUndefined();
+      const recoveredDone = await instanceB.getOrRecoverJob(jobId, 'staff-1');
+      expect(recoveredDone?.status).toBe('completed');
+      expect(recoveredDone?.result?.fields.passportNumber.value).toBe('RECOVER999');
+
+      // Wrong owner or path traversal cannot access job
+      expect(await instanceB.getOrRecoverJob(jobId, 'other-staff')).toBeUndefined();
+      expect(await instanceB.getOrRecoverJob('../etc/passwd', 'staff-1')).toBeUndefined();
+
+      // 2. Simulate abrupt mid-scan server restart: persisted job stays 'processing' on disk
+      const interruptedId = '11111111-2222-4333-8444-555555555555';
+      fs.writeFileSync(
+        path.join(jobDir, `${interruptedId}.json`),
+        JSON.stringify({
+          jobId: interruptedId,
+          ownerUid: 'staff-1',
+          status: 'processing',
+          createdAt: Date.now() - 2000,
+          updatedAt: Date.now() - 2000,
+          activePassMessage: 'Parallel AI vision scan running...',
+          fileProgress: {
+            '1.Passport.jpg': {
+              fileName: '1.Passport.jpg',
+              progress: 40,
+              stage: 'Scanning in parallel...',
+            },
+          },
+          liveFindings: [],
+          inputDocs: [
+            {
+              tempId: 't-int-1',
+              fileName: '1.Passport.jpg',
+              mimeType: 'image/jpeg',
+              fileSizeBytes: 19,
+              requestedType: 'Passport',
+              storageKey: storedDoc.storageKey,
+              previewUrl: '/api/documents/file?key=test',
+            },
+          ],
+          workerInstanceId: 'crashed-old-instance',
+          workerPid: 99999999,
+        }),
+        'utf8'
+      );
+
+      const instanceC = new ScanQueueManager({
+        jobDir,
+        storage: diskStorage,
+        extractorFactory: mockExtractorFactory,
+        enableDb: false,
+      });
+      const resumedInitial = await instanceC.getOrRecoverJob(interruptedId, 'staff-1');
+      expect(resumedInitial).toBeDefined();
+      expect(resumedInitial?.status).toBe('processing');
+
+      for (let i = 0; i < 60; i += 1) {
+        if (instanceC.getJob(interruptedId)?.status === 'completed') break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const finishedAfterRecovery = await instanceC.getOrRecoverJob(interruptedId, 'staff-1');
+      expect(finishedAfterRecovery?.status).toBe('completed');
+      expect(finishedAfterRecovery?.result?.fields.passportNumber.value).toBe('RECOVER999');
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Liaoning Petrochemical University (LNPU) offline form mapping & autofill', () => {
+  const buildDocx = async (bodyInnerXml: string): Promise<Buffer> => {
+    const zip = new JSZip();
+    zip.file(
+      '[Content_Types].xml',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+    );
+    zip.file(
+      '_rels/.rels',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+    );
+    zip.file(
+      'word/_rels/document.xml.rels',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+    );
+    zip.file(
+      'word/document.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${bodyInnerXml}</w:body></w:document>`
+    );
+    return zip.generateAsync({ type: 'nodebuffer' });
+  };
+
+  const rn = (t: string, rPr = '') =>
+    `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:t xml:space="preserve">${t}</w:t></w:r>`;
+  const hl = (t: string) =>
+    `<w:r><w:rPr><w:highlight w:val="yellow"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">${t}</w:t></w:r>`;
+  const ul = (t: string) =>
+    `<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">${t}</w:t></w:r>`;
+  const plainOf = (xml: string) =>
+    Array.from(xml.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g))
+      .map((m) => m[1])
+      .join('')
+      .replace(/\u00A0/g, '');
+
+  it('maps and fills all LNPU Page 1 letter paragraphs & Page 2 signature date + Parent/Student tables accurately', async () => {
+    const lnpuHighlightedDocx = await buildDocx(`
+      <w:p>${rn('辽宁石油化工大学国际教育学院：')}</w:p>
+      <w:p>${rn('本人 ')}${hl('OLD FATHER')}${rn('（家长姓名，护照号 ')}${hl('OLD_FP_111')}${rn('，国籍 ')}${hl('YEMENI')}${rn('），自愿同意我的子女 ')}${hl('OLD STUDENT')}${rn('（学生姓名，护照号 ')}${hl('OLD_SP_222')}${rn('）前往辽宁石油化工大学就读，学习期限自 ')}${hl('2027')}${rn(' 年 ')}${hl('03')}${rn(' 月 ')}${hl('01')}${rn(' 日至 ')}${hl('2031')}${rn(' 年 ')}${hl('07')}${rn(' 月 ')}${hl('31')}${rn(' 日。')}</w:p>
+      <w:p>${rn('在此留学全部期间，本人正式授权 ')}${hl('OLD FATHER')}${rn('（在华监护人姓名，身份证号/护照号 ')}${hl('OLD_FP_111')}${rn('）作为该生在中国境内的临时法定监护人。')}</w:p>
+      <w:p>${rn('Liaoning Petrochemical University International Education College,')}</w:p>
+      <w:p>${rn('I, ')}${hl('OLD FATHER')}${rn(" (Parent’s Name, Passport No.: ")}${hl('OLD_FP_111')}${rn(', Nationality: ')}${ul('YEMENI')}${rn('), voluntarily agree to send my child ')}${hl('OLD STUDENT')}${rn(" (Student’s Name, Passport No.: ")}${hl('OLD_SP_222')}${rn(') to study at Liaoning Petrochemical University from ')}${hl('2027')}${rn(' / ')}${hl('03')}${rn(' / ')}${hl('01')}${rn(' to ')}${hl('2031')}${rn(' / ')}${hl('07')}${rn(' / ')}${hl('31')}${rn('.')}</w:p>
+      <w:p>${rn('For the entire study period, I authorize ')}${hl('OLD FATHER')}${rn(" (Guardian’s Name, ID/Passport No.: ")}${hl('OLD_FP_111')}${rn(') to be the temporary legal guardian of my child in China.')}</w:p>
+      <w:p>${rn('签署日期 Date : ')}${hl('2024-01-05')}</w:p>
+      <w:p>${rn('一、家长信息 Parent Information')}</w:p>
+      <w:tbl>
+        <w:tr><w:tc><w:p>${rn('姓名 Name')}</w:p></w:tc><w:tc><w:p>${hl('OLD FATHER')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('护照号码 Passport No./身份证号 ID No.')}</w:p></w:tc><w:tc><w:p>${hl('OLD_FP_111')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('性别 Gender')}</w:p></w:tc><w:tc><w:p>${hl('MALE')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('国籍 Nationality')}</w:p></w:tc><w:tc><w:p>${hl('YEMENI')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('与学生关系 Relationship to Student')}</w:p></w:tc><w:tc><w:p>${hl('FATHER')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('联系电话 Phone Number')}</w:p></w:tc><w:tc><w:p>${hl('+000000000')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('电子邮箱 Email Address')}</w:p></w:tc><w:tc><w:p>${hl('old@example.com')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('常住家庭住址 Permanent Home Address')}</w:p></w:tc><w:tc><w:p>${hl('OLD ADDRESS')}</w:p></w:tc></w:tr>
+      </w:tbl>
+      <w:p>${rn('二、学生信息 Student Information')}</w:p>
+      <w:tbl>
+        <w:tr><w:tc><w:p>${rn('姓名 Name')}</w:p></w:tc><w:tc><w:p>${hl('OLD STUDENT')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('护照号码 Passport No.')}</w:p></w:tc><w:tc><w:p>${hl('OLD_SP_222')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('出生日期 Date of Birth')}</w:p></w:tc><w:tc><w:p>${hl('2000-01-01')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('性别 Gender')}</w:p></w:tc><w:tc><w:p>${hl('MALE')}</w:p></w:tc></w:tr>
+      </w:tbl>
+    `);
+
+    const parsed = await parseDocxFormStructure(lnpuHighlightedDocx);
+    const byLoc = new Map(parsed.suggestedSlots.map((s) => [s.docxLocator, s]));
+
+    // Page 1 Chinese Para 1 (p:1)
+    expect(byLoc.get('p:1:hl:0')?.mappedFieldKey).toBe('fatherName');
+    expect(byLoc.get('p:1:hl:1')?.mappedFieldKey).toBe('fatherIdOrPassport');
+    expect(byLoc.get('p:1:hl:2')?.mappedFieldKey).toBe('nationality');
+    expect(byLoc.get('p:1:hl:3')?.mappedFieldKey).toBe('fullName');
+    expect(byLoc.get('p:1:hl:4')?.mappedFieldKey).toBe('passportNumber');
+    expect(byLoc.get('p:1:hl:5')?.mappedFieldKey).toBe('studyStartYear');
+    expect(byLoc.get('p:1:hl:6')?.mappedFieldKey).toBe('studyStartMonth');
+    expect(byLoc.get('p:1:hl:7')?.mappedFieldKey).toBe('studyStartDay');
+    expect(byLoc.get('p:1:hl:8')?.mappedFieldKey).toBe('studyEndYear');
+    expect(byLoc.get('p:1:hl:9')?.mappedFieldKey).toBe('studyEndMonth');
+    expect(byLoc.get('p:1:hl:10')?.mappedFieldKey).toBe('studyEndDay');
+
+    // Page 1 Chinese Para 2 (p:2)
+    expect(byLoc.get('p:2:hl:0')?.mappedFieldKey).toBe('fatherName');
+    expect(byLoc.get('p:2:hl:1')?.mappedFieldKey).toBe('fatherIdOrPassport');
+
+    // Page 1 English Para 1 (p:4) including unhighlighted underlined Nationality: YEMENI
+    expect(byLoc.get('p:4:hl:0')?.mappedFieldKey).toBe('fatherName');
+    expect(byLoc.get('p:4:hl:1')?.mappedFieldKey).toBe('fatherIdOrPassport');
+    expect(byLoc.get('p:4')?.mappedFieldKey).toBe('nationality');
+    expect(byLoc.get('p:4:hl:2')?.mappedFieldKey).toBe('fullName');
+    expect(byLoc.get('p:4:hl:3')?.mappedFieldKey).toBe('passportNumber');
+    expect(byLoc.get('p:4:hl:4')?.mappedFieldKey).toBe('studyStartYear');
+    expect(byLoc.get('p:4:hl:5')?.mappedFieldKey).toBe('studyStartMonth');
+    expect(byLoc.get('p:4:hl:6')?.mappedFieldKey).toBe('studyStartDay');
+    expect(byLoc.get('p:4:hl:7')?.mappedFieldKey).toBe('studyEndYear');
+    expect(byLoc.get('p:4:hl:8')?.mappedFieldKey).toBe('studyEndMonth');
+    expect(byLoc.get('p:4:hl:9')?.mappedFieldKey).toBe('studyEndDay');
+
+    // Page 1 English Para 2 (p:5)
+    expect(byLoc.get('p:5:hl:0')?.mappedFieldKey).toBe('fatherName');
+    expect(byLoc.get('p:5:hl:1')?.mappedFieldKey).toBe('fatherIdOrPassport');
+
+    // Page 2 Date + Section I Parent Info (t:0) + Section II Student Info (t:1)
+    expect(byLoc.get('p:6')?.mappedFieldKey).toBe('todayDate');
+    expect(byLoc.get('t:0:r:0:c:1')?.mappedFieldKey).toBe('fatherName');
+    expect(byLoc.get('t:0:r:1:c:1')?.mappedFieldKey).toBe('fatherIdOrPassport');
+    expect(byLoc.get('t:0:r:2:c:1')?.mappedFieldKey).toBe('fatherGender');
+    expect(byLoc.get('t:0:r:3:c:1')?.mappedFieldKey).toBe('fatherNationality');
+    expect(byLoc.get('t:0:r:4:c:1')?.mappedFieldKey).toBe('sponsorRelation');
+    expect(byLoc.get('t:0:r:5:c:1')?.mappedFieldKey).toBe('fatherPhone');
+    expect(byLoc.get('t:0:r:6:c:1')?.mappedFieldKey).toBe('fatherEmail');
+    expect(byLoc.get('t:0:r:7:c:1')?.mappedFieldKey).toBe('fatherAddress');
+
+    expect(byLoc.get('t:1:r:0:c:1')?.mappedFieldKey).toBe('fullName');
+    expect(byLoc.get('t:1:r:1:c:1')?.mappedFieldKey).toBe('passportNumber');
+    expect(byLoc.get('t:1:r:2:c:1')?.mappedFieldKey).toBe('dateOfBirth');
+    expect(byLoc.get('t:1:r:3:c:1')?.mappedFieldKey).toBe('gender');
+
+    const studentCtx = createEmptyStudentFillContext('Liaoning Petrochemical University');
+    studentCtx.fullName = 'GEHLAN TAYBA ALI MOHAMMED';
+    studentCtx.passportNumber = '14031740';
+    studentCtx.dateOfBirth = '2008-09-11';
+    studentCtx.nationality = 'YEMENI';
+    studentCtx.phone = '+8261835276';
+    studentCtx.email = 'gehlam@eduimail.com';
+    studentCtx.address = 'DUBAI CITY UNITED ARAB EMIRATES';
+    studentCtx.targetMajor = 'Computer Science';
+    studentCtx.profileExt.gender = 'FEMALE';
+    studentCtx.profileExt.familyMembers = [
+      {
+        relation: 'FATHER',
+        name: 'ALI MOHAMMED ALI GEHLAN',
+        occupation: 'BUSINESSMAN',
+        organization: 'PERSONAL BUSINESS',
+        dateOfBirth: '',
+        idOrPassportNumber: '09738129',
+        phone: '+8261835276',
+        email: 'gehlam@eduimail.com',
+        address: 'DUBAI CITY UNITED ARAB EMIRATES',
+      },
+    ];
+
+    // Inspect bundle should auto-skip computed studyStartDay/studyEndDay without errors
+    const descriptors = inspectRequiredFieldsForBundle(
+      [{ formTitle: 'LNPU Guardian Letter', slots: parsed.suggestedSlots }],
+      studentCtx,
+      false
+    );
+    expect(descriptors.map((d) => d.key)).not.toContain('studyStartDay');
+    expect(descriptors.map((d) => d.key)).not.toContain('studyEndDay');
+    expect(descriptors.filter((d) => d.missingInPortfolio)).toHaveLength(0);
+
+    const values = await resolveOfflineFormValuesForStudent(parsed.suggestedSlots, studentCtx, {
+      studyStartYear: '2027',
+      studyStartMonth: '03',
+      studyStartDay: '01',
+      studyEndYear: '2031',
+      studyEndMonth: '07',
+      studyEndDay: '31',
+    });
+
+    const rendered = await renderFilledOfflineFormBuffer({
+      fileFormat: 'docx',
+      fileBuffer: lnpuHighlightedDocx,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      slots: parsed.suggestedSlots,
+      valuesBySlotId: values,
+    });
+
+    const outXml = await (await JSZip.loadAsync(rendered.buffer)).file('word/document.xml')!.async('string');
+    const outTxt = plainOf(outXml);
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    expect(outTxt).not.toContain('OLD FATHER');
+    expect(outTxt).not.toContain('OLD STUDENT');
+    expect(outTxt).not.toContain('OLD_FP_111');
+    expect(outTxt).not.toContain('OLD_SP_222');
+    expect(outTxt).not.toContain('2024-01-05');
+    expect(outTxt).toContain(
+      '本人 ALI MOHAMMED ALI GEHLAN（家长姓名，护照号 09738129，国籍 YEMENI），自愿同意我的子女 GEHLAN TAYBA ALI MOHAMMED（学生姓名，护照号 14031740）前往辽宁石油化工大学就读，学习期限自 2027 年 03 月 01 日至 2031 年 07 月 31 日。'
+    );
+    expect(outTxt).toContain(
+      "I, ALI MOHAMMED ALI GEHLAN (Parent’s Name, Passport No.: 09738129, Nationality: YEMENI), voluntarily agree to send my child GEHLAN TAYBA ALI MOHAMMED (Student’s Name, Passport No.: 14031740) to study at Liaoning Petrochemical University from 2027 / 03 / 01 to 2031 / 07 / 31."
+    );
+    expect(outTxt).toContain(`签署日期 Date : ${todayIso}`);
+    expect(outTxt).toContain('性别 GenderMALE');
+    expect(outTxt).toContain('性别 GenderFEMALE');
+    expect(outTxt).toContain('出生日期 Date of Birth2008-09-11');
+    expect(outTxt).toContain('常住家庭住址 Permanent Home AddressDUBAI CITY UNITED ARAB EMIRATES');
+  });
+
+  it('maps unhighlighted LNPU blank/underscore lines & single-table merged section headers accurately', async () => {
+    const blankDocx = await buildDocx(`
+      <w:p>${rn('本人 ')}${ul('\u00A0\u00A0\u00A0\u00A0\u00A0')}${rn('（家长姓名，护照号 ')}${ul('\u00A0\u00A0\u00A0\u00A0\u00A0')}${rn('，国籍 ')}${ul('\u00A0\u00A0\u00A0\u00A0\u00A0')}${rn('），自愿同意我的子女 ')}${ul('\u00A0\u00A0\u00A0\u00A0\u00A0')}${rn('（学生姓名，护照号 ')}${ul('\u00A0\u00A0\u00A0\u00A0\u00A0')}${rn('）前往辽宁石油化工大学就读，学习期限自 ____ 年 ____ 月 ____ 日至 ____ 年 ____ 月 ____ 日。')}</w:p>
+      <w:p>${rn('I, ______ (Parent’s Name, Passport No.: ______, Nationality: ______), voluntarily agree to send my child ______ (Student’s Name, Passport No.: ______) to study at Liaoning Petrochemical University from ____ / ____ / ____ to ____ / ____ / ____.')}</w:p>
+      <w:p>${rn('签署日期 Date : ')}</w:p>
+      <w:tbl>
+        <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p>${rn('一、家长信息 Parent Information')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('姓名 Name')}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('性别 Gender')}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+        <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p>${rn('二、学生信息 Student Information')}</w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('姓名 Name')}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('性别 Gender')}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+      </w:tbl>
+    `);
+
+    const parsed = await parseDocxFormStructure(blankDocx);
+    const p0Keys = parsed.suggestedSlots.filter((s) => s.docxLocator === 'p:0').map((s) => s.mappedFieldKey);
+    expect(p0Keys).toEqual([
+      'fatherName',
+      'fatherIdOrPassport',
+      'nationality',
+      'fullName',
+      'passportNumber',
+      'studyStartYear',
+      'studyStartMonth',
+      'studyStartDay',
+      'studyEndYear',
+      'studyEndMonth',
+      'studyEndDay',
+    ]);
+
+    const p1Keys = parsed.suggestedSlots.filter((s) => s.docxLocator === 'p:1').map((s) => s.mappedFieldKey);
+    expect(p1Keys).toEqual([
+      'fatherName',
+      'fatherIdOrPassport',
+      'nationality',
+      'fullName',
+      'passportNumber',
+      'studyStartYear',
+      'studyStartMonth',
+      'studyStartDay',
+      'studyEndYear',
+      'studyEndMonth',
+      'studyEndDay',
+    ]);
+
+    expect(parsed.suggestedSlots.find((s) => s.docxLocator === 'p:2')?.mappedFieldKey).toBe('todayDate');
+    expect(parsed.suggestedSlots.find((s) => s.docxLocator === 't:0:r:1:c:1')?.mappedFieldKey).toBe('fatherName');
+    expect(parsed.suggestedSlots.find((s) => s.docxLocator === 't:0:r:2:c:1')?.mappedFieldKey).toBe('fatherGender');
+    expect(parsed.suggestedSlots.find((s) => s.docxLocator === 't:0:r:4:c:1')?.mappedFieldKey).toBe('fullName');
+    expect(parsed.suggestedSlots.find((s) => s.docxLocator === 't:0:r:5:c:1')?.mappedFieldKey).toBe('gender');
+  });
+
+  it('renders exact real-world LNPU DOCX (学习时间自, underlined space blanks, unhighlighted YEMENI, Section III isolation, and empty-father safety)', async () => {
+    const sp = () => ul('       ');
+    const realStyleDocx = await buildDocx(`
+      <w:p>${rn('辽宁石油化工大学国际教育学院：')}</w:p>
+      <w:p>${rn('本人 ')}${sp()}${rn('（家长姓名，护照号 ')}${sp()}${rn('，国籍 ')}${sp()}${rn('），自愿同意我的子女 ')}${sp()}${rn('（学生姓名，护照号 ')}${sp()}${rn('）前往辽宁石油化工大学就读，学习时间自 ')}${sp()}${rn(' 年 ')}${sp()}${rn(' 月 ')}${sp()}${rn(' 日至 ')}${sp()}${rn(' 年 ')}${sp()}${rn(' 月 ')}${sp()}${rn(' 日。')}</w:p>
+      <w:p>${rn('在此留学全部期间，本人正式授权 ')}${sp()}${rn('（在华监护人姓名，身份证号/护照号 ')}${sp()}${rn('）作为该生在中国境内的临时法定监护人。')}</w:p>
+      <w:p>${rn('Liaoning Petrochemical University International Education College,')}</w:p>
+      <w:p>${rn('I, ')}${sp()}${rn(' (Parent’s Name, Passport No.: ')}${sp()}${rn(', Nationality: ')}${ul('YEMENI')}${rn('), voluntarily agree to send my child ')}${sp()}${rn(' (Student’s Name, Passport No.: ')}${sp()}${rn(') to study at Liaoning Petrochemical University from ')}${sp()}${rn(' / ')}${sp()}${rn(' / ')}${sp()}${rn(' to ')}${sp()}${rn(' / ')}${sp()}${rn(' / ')}${sp()}${rn('.')}</w:p>
+      <w:p>${rn('For the entire study period, I authorize ')}${sp()}${rn(' (Guardian’s Name, ID/Passport No.: ')}${sp()}${rn(') to be the temporary legal guardian of my child in China.')}</w:p>
+      <w:p>${rn('签署日期 Date : ')}${sp()}</w:p>
+      <w:p>${rn('一、家长信息 Parent Information')}</w:p>
+      <w:tbl>
+        <w:tr><w:tc><w:p>${rn('姓名 Name')}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('护照号码 Passport No./身份证号 ID No.')}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+      </w:tbl>
+      <w:p>${rn('二、学生信息 Student Information')}</w:p>
+      <w:tbl>
+        <w:tr><w:tc><w:p>${rn('姓名 Name')}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('护照号码 Passport No.')}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+      </w:tbl>
+      <w:p>${rn('三、在华监护人信息 In-China Guardian Information')}</w:p>
+      <w:tbl>
+        <w:tr><w:tc><w:p>${rn('姓名 Name')}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+        <w:tr><w:tc><w:p>${rn('身份证号码 ID No.')}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+      </w:tbl>
+    `);
+
+    const parsed = await parseDocxFormStructure(realStyleDocx);
+    const byLoc = (loc: string) =>
+      parsed.suggestedSlots.filter((s) => s.docxLocator === loc).map((s) => s.mappedFieldKey);
+
+    expect(byLoc('p:1')).toEqual([
+      'fatherName',
+      'fatherIdOrPassport',
+      'nationality',
+      'fullName',
+      'passportNumber',
+      'studyStartYear',
+      'studyStartMonth',
+      'studyStartDay',
+      'studyEndYear',
+      'studyEndMonth',
+      'studyEndDay',
+    ]);
+    expect(byLoc('p:2')).toEqual(['fatherName', 'fatherIdOrPassport']);
+    expect(byLoc('p:4')).toEqual([
+      'fatherName',
+      'fatherIdOrPassport',
+      'fullName',
+      'passportNumber',
+      'studyStartYear',
+      'studyStartMonth',
+      'studyStartDay',
+      'studyEndYear',
+      'studyEndMonth',
+      'studyEndDay',
+      'nationality',
+    ]);
+    expect(byLoc('p:5')).toEqual(['fatherName', 'fatherIdOrPassport']);
+    expect(byLoc('p:6')).toEqual(['todayDate']);
+    // Section III In-China Guardian table (t:2) must NOT be mapped to father/student fields
+    expect(parsed.suggestedSlots.filter((s) => s.docxLocator?.startsWith('t:2:'))).toHaveLength(0);
+    // Ensure targetUniversity is never injected
+    expect(parsed.suggestedSlots.map((s) => s.mappedFieldKey)).not.toContain('targetUniversity');
+
+    // Case A: Full student + father context
+    const fullCtx = createEmptyStudentFillContext('Liaoning Petrochemical University');
+    fullCtx.fullName = 'GEHLAN TAYBA ALI MOHAMMED';
+    fullCtx.passportNumber = '14031740';
+    fullCtx.nationality = 'YEMENI';
+    fullCtx.profileExt.familyMembers = [
+      {
+        relation: 'FATHER',
+        name: 'ALI MOHAMMED ALI GEHLAN',
+        occupation: 'BUSINESSMAN',
+        organization: 'PERSONAL BUSINESS',
+        dateOfBirth: '',
+        idOrPassportNumber: '09738129',
+        phone: '+8261835276',
+        email: 'gehlam@eduimail.com',
+        address: 'DUBAI',
+      },
+    ];
+    const fullValues = await resolveOfflineFormValuesForStudent(parsed.suggestedSlots, fullCtx, {
+      studyStartYear: '2027',
+      studyStartMonth: '03',
+      studyStartDay: '01',
+      studyEndYear: '2031',
+      studyEndMonth: '07',
+      studyEndDay: '31',
+    });
+    const renderedFull = await renderFilledOfflineFormBuffer({
+      fileFormat: 'docx',
+      fileBuffer: realStyleDocx,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      slots: parsed.suggestedSlots,
+      valuesBySlotId: fullValues,
+    });
+    const fullXml = await (await JSZip.loadAsync(renderedFull.buffer)).file('word/document.xml')!.async('string');
+    const fullTxt = plainOf(fullXml).replace(/\s+/g, ' ');
+    expect(fullTxt).toContain(
+      '本人 ALI MOHAMMED ALI GEHLAN（家长姓名，护照号 09738129，国籍 YEMENI），自愿同意我的子女 GEHLAN TAYBA ALI MOHAMMED（学生姓名，护照号 14031740）前往辽宁石油化工大学就读，学习时间自 2027 年 03 月 01 日至 2031 年 07 月 31 日。'
+    );
+    expect(fullTxt).toContain(
+      '在此留学全部期间，本人正式授权 ALI MOHAMMED ALI GEHLAN（在华监护人姓名，身份证号/护照号 09738129）作为该生在中国境内的临时法定监护人。'
+    );
+    expect(fullTxt).toContain(
+      'I, ALI MOHAMMED ALI GEHLAN (Parent’s Name, Passport No.: 09738129, Nationality: YEMENI), voluntarily agree to send my child GEHLAN TAYBA ALI MOHAMMED (Student’s Name, Passport No.: 14031740) to study at Liaoning Petrochemical University from 2027 / 03 / 01 to 2031 / 07 / 31.'
+    );
+    expect(fullTxt).toContain(
+      'For the entire study period, I authorize ALI MOHAMMED ALI GEHLAN (Guardian’s Name, ID/Passport No.: 09738129) to be the temporary legal guardian of my child in China.'
+    );
+
+    // Case B: Student without father details (must NEVER leak passportNumber into father blanks)
+    const noFatherCtx = createEmptyStudentFillContext('Liaoning Petrochemical University');
+    noFatherCtx.fullName = 'Solomon Hundie';
+    noFatherCtx.passportNumber = 'E00672181';
+    noFatherCtx.nationality = 'ETHIOPIAN';
+    const noFatherValues = await resolveOfflineFormValuesForStudent(parsed.suggestedSlots, noFatherCtx, {
+      studyStartYear: '2026',
+      studyStartMonth: '09',
+      studyStartDay: '01',
+      studyEndYear: '2030',
+      studyEndMonth: '07',
+      studyEndDay: '15',
+    });
+    const renderedNoFather = await renderFilledOfflineFormBuffer({
+      fileFormat: 'docx',
+      fileBuffer: realStyleDocx,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      slots: parsed.suggestedSlots,
+      valuesBySlotId: noFatherValues,
+    });
+    const noFatherXml = await (await JSZip.loadAsync(renderedNoFather.buffer))
+      .file('word/document.xml')!
+      .async('string');
+    const noFatherTxt = plainOf(noFatherXml).replace(/\s+/g, ' ');
+    expect(noFatherTxt).toContain('I, (Parent’s Name, Passport No.: , Nationality: ETHIOPIAN)');
+    expect(noFatherTxt).toContain(
+      'voluntarily agree to send my child Solomon Hundie (Student’s Name, Passport No.: E00672181) to study at Liaoning Petrochemical University from 2026 / 09 / 01 to 2030 / 07 / 15.'
+    );
+    expect(noFatherTxt).toContain(
+      'For the entire study period, I authorize (Guardian’s Name, ID/Passport No.: ) to be the temporary legal guardian of my child in China.'
+    );
+    expect(noFatherTxt).not.toContain('本人 E00672181');
+  });
+
+  it('routes digital selectable-text PDFs and TXT files to fast text lane while keeping Passport PDFs on Vision lane', async () => {
+    const pdfDoc = await PDFDocument.create();
+    const page = pdfDoc.addPage([595, 842]);
+    page.drawText(
+      'OFFICIAL STUDENT APPLICATION FORM: Name: RAHIM AHMED. Phone: +8801711223344. Email: rahim@example.com.',
+      { x: 40, y: 760, size: 10 }
+    );
+    page.drawText(
+      'Father Name: KARIM AHMED. Mother Name: SALMA BEGUM. Residential Address: HOUSE 12 ROAD 4 DHAKA BANGLADESH.',
+      { x: 40, y: 740, size: 10 }
+    );
+    const digitalPdfBytes = Buffer.from(await pdfDoc.save());
+
+    const digitalPrepared = await prepareDocumentPartsForExtraction(
+      {
+        tempId: 'tmp-digital-pdf',
+        fileName: 'ApplicationForm.pdf',
+        mimeType: 'application/pdf',
+        buffer: digitalPdfBytes,
+        requestedType: 'Application Form',
+      },
+      'Extract contact fields'
+    );
+    expect(digitalPrepared.isTextOnly).toBe(true);
+    expect(digitalPrepared.lane).toBe('text_pdf');
+    expect('text' in digitalPrepared.parts[0]).toBe(true);
+    if ('text' in digitalPrepared.parts[0]) {
+      expect(digitalPrepared.parts[0].text).toContain('RAHIM AHMED');
+    }
+
+    const passportPrepared = await prepareDocumentPartsForExtraction(
+      {
+        tempId: 'tmp-passport-pdf',
+        fileName: '1.Passport.pdf',
+        mimeType: 'application/pdf',
+        buffer: digitalPdfBytes,
+        requestedType: 'Passport',
+      },
+      'Extract passport',
+      { skipDigitalPdfText: true }
+    );
+    expect(passportPrepared.isTextOnly).toBe(false);
+    expect(passportPrepared.lane).toBe('vision_pdf');
+  });
+});
 

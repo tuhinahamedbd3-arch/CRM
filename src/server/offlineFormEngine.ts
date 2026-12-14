@@ -85,7 +85,7 @@ async function callGeminiJsonWithQuotaFallback(
     candidates.push({ model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW });
   }
   if (now >= flashLiteQuotaCooldownUntil) {
-    candidates.push({ model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL });
+    candidates.push({ model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL });
   }
 
   if (candidates.length === 0) {
@@ -922,7 +922,8 @@ function resolveContextualFieldKey(
       ? 'day'
       : '';
     if (/nationality|国籍/.test(s)) return 'fatherNationality';
-    if (/与申请者的关系|与被监护人的关系|relationship|relation/.test(s)) return 'sponsorRelation';
+    if (/性别|\bgender\b|\bsex\b/.test(s)) return 'fatherGender';
+    if (/与申请者的关系|与被监护人的关系|与学生关系|relationship|relation/.test(s)) return 'sponsorRelation';
     if (/出生|birth|\bdob(?:\b|\d)/.test(s)) {
       if (afterUnitKind === 'year') return 'fatherDobYear';
       if (afterUnitKind === 'month') return 'fatherDobMonth';
@@ -1011,7 +1012,13 @@ function resolveContextualFieldKey(
 
 function advanceDocxSectionContext(text: string, curCtx: string): string {
   const s = (text || '').toLowerCase();
-  if (/申请者基本资料|申请人基本资料|basic\s*information\s*of\s*the\s*applicant|applicant\s*information/.test(s)) return 'basic';
+  if (
+    /申请者基本资料|申请人基本资料|basic\s*information\s*of\s*the\s*applicant|applicant\s*information|(?:二\s*、\s*)?学生信息|student[\u2019']?s?\s*information/.test(
+      s
+    )
+  ) {
+    return 'basic';
+  }
   if (/chinese\s*embassy\s*\/?\s*consulate|中国驻外使领馆/.test(s)) return 'basic';
   if (/declaration|声明|郑重声明|担保人声明/.test(s)) return 'basic';
   if (/永久通[讯信]地址|permanent\s*address|本国永久住址/.test(s)) return 'permanent_address';
@@ -1025,13 +1032,14 @@ function advanceDocxSectionContext(text: string, curCtx: string): string {
   if (/特长及爱好|special\s*skills\s*or\s*interests|语言能力|language\s*proficiency/.test(s)) return 'other';
   if (/经济担保人或机构|source\s*of\s*financial\s*support|financial\s*support\s*will\s*be\s*provided/.test(s)) return 'financial';
   if (
-    /父亲姓名|father[\u2019']?s\s*name|sponsor\s*information|guardian[\u2019']?s\s*personal\s*information|监护人资料|担保人信息|经济担保人信息/.test(
+    /父亲姓名|father[\u2019']?s\s*name|sponsor\s*information|guardian[\u2019']?s\s*personal\s*information|监护人资料|担保人信息|经济担保人信息|(?:一\s*、\s*)?家长信息|parent[\u2019']?s?\s*information/.test(
       s
     )
   ) {
     return 'father';
   }
   if (/母亲姓名|mother[\u2019']?s\s*name/.test(s)) return 'mother';
+  if (/在华监护人信息|in-?china\s*guardian\s*information/.test(s)) return 'other';
   if (/家庭年总收入|annual\s*income|financial\s*information|兴趣爱好|hobbies\s*and\s*interests|申请人保证|i\s*hereby\s*affirm/.test(s)) {
     return 'other';
   }
@@ -1070,7 +1078,7 @@ function extractSplitDateSlotsFromParagraph(
     family = 'passportIssue';
   } else if (
     sectionCtx !== 'education' &&
-    /计划学习时间|来华时间|学习期限|study\s*period|study\s*duration/.test(lower)
+    /计划学习时间|来华时间|学习期限|学习时间|study\s*period|study\s*duration/.test(lower)
   ) {
     family = 'study';
   } else if (/在校时间|dates\s*of\s*attendance/.test(lower) || sectionCtx === 'education') {
@@ -1109,7 +1117,9 @@ function extractSplitDateSlotsFromParagraph(
   if (matches.length >= 2) {
     const slots: OfflineFormSlot[] = [];
     const unitOccurrences = new Map<string, number>();
-    const toSplitPos = markedText.search(/(?:至|\bto\b)/i);
+    const firstMatchPos = matches[0].index;
+    const relToPos = markedText.slice(firstMatchPos).search(/(?:至|\bto\b)/i);
+    const toSplitPos = relToPos >= 0 ? firstMatchPos + relToPos : -1;
 
     matches.forEach((m, idx) => {
       const unitChar = m.unitChar; // '年' | '月' | '日'
@@ -1126,7 +1136,7 @@ function extractSplitDateSlotsFromParagraph(
       else if (family === 'passportIssue') key = `passportIssue${unitKind}`;
       else if (family === 'seniorHigh' && (unitKind === 'Year' || unitKind === 'Month')) {
         key = `${isSecondHalf ? 'seniorHighEnd' : 'seniorHighStart'}${unitKind}`;
-      } else if (family === 'study' && (unitKind === 'Year' || unitKind === 'Month')) {
+      } else if (family === 'study') {
         key = `${isSecondHalf ? 'studyEnd' : 'studyStart'}${unitKind}`;
       }
 
@@ -1166,9 +1176,149 @@ function isPureSectionHeaderText(raw: string): boolean {
     .replace(/^[\s●•◆▪○■□▶►▸★☆※\d.、()（）-]+/, '')
     .replace(/[:：]\s*$/, '')
     .trim();
-  return /^(?:推荐人信息|推荐人情况|information\s*of\s*referees|the\s*person\s*who\s*recommends\s*you\s*to\s*apply|经济担保人或机构|source\s*of\s*financial\s*support|紧急联系人|学习期间紧急事件联系人|emergency\s*contact|申请者基本资料|申请人基本资料|basic\s*information|永久通[讯信]地址|permanent\s*address|申请者最后受教育情况|申请人最后受教育情况|latest\s*education|education\s*background|work\s*experience|工作经历|family\s*members|申请人亲属情况)/i.test(
+  return /^(?:推荐人信息|推荐人情况|information\s*of\s*referees|the\s*person\s*who\s*recommends\s*you\s*to\s*apply|经济担保人或机构|source\s*of\s*financial\s*support|紧急联系人|学习期间紧急事件联系人|emergency\s*contact|申请者基本资料|申请人基本资料|basic\s*information|永久通[讯信]地址|permanent\s*address|申请者最后受教育情况|申请人最后受教育情况|latest\s*education|education\s*background|work\s*experience|工作经历|family\s*members|申请人亲属情况|(?:一\s*、\s*)?家长信息|parent[\u2019']?s?\s*information|(?:二\s*、\s*)?学生信息|student[\u2019']?s?\s*information)/i.test(
     cleaned
   );
+}
+
+function findNthLabelIndex(haystack: string, needle: string, occ = 1): number {
+  const n = (needle || '').trim();
+  if (!n) return -1;
+  const targetOcc = Math.max(1, occ);
+  if (/^[a-z]{2,16}$/i.test(n)) {
+    const escaped = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<![a-z])${escaped}(?![a-z])`, 'gi');
+    let m: RegExpExecArray | null;
+    let count = 0;
+    while ((m = re.exec(haystack)) !== null) {
+      count++;
+      if (count === targetOcc) return m.index;
+    }
+    return -1;
+  }
+  const lowerH = haystack.toLowerCase();
+  const lowerN = n.toLowerCase();
+  let fromIdx = 0;
+  for (let c = 1; c <= targetOcc; c++) {
+    const idx = lowerH.indexOf(lowerN, fromIdx);
+    if (idx < 0) return -1;
+    if (c === targetOcc) return idx;
+    fromIdx = idx + Math.max(1, lowerN.length);
+  }
+  return -1;
+}
+
+function countLabelOccurrencesBefore(prefixHaystack: string, needle: string): number {
+  const n = (needle || '').trim();
+  if (!n || !prefixHaystack) return 0;
+  if (/^[a-z]{2,16}$/i.test(n)) {
+    const escaped = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matches = prefixHaystack.match(new RegExp(`(?<![a-z])${escaped}(?![a-z])`, 'gi'));
+    return matches ? matches.length : 0;
+  }
+  const lowerH = prefixHaystack.toLowerCase();
+  const lowerN = n.toLowerCase();
+  let count = 0;
+  let pos = 0;
+  while (pos < lowerH.length) {
+    const idx = lowerH.indexOf(lowerN, pos);
+    if (idx < 0) break;
+    count++;
+    pos = idx + Math.max(1, lowerN.length);
+  }
+  return count;
+}
+
+function computeInlinePrefixAndOccurrence(
+  segBeforeRaw: string,
+  cleanedSeg: string,
+  fullTextBefore: string
+): { prefix: string; occurrence: number } {
+  const segTrimmed = segBeforeRaw.trimEnd();
+  const tail4 =
+    cleanedSeg.trim().match(/([^\s|]{1,30}(?:\s+[^\s|]{1,25}){0,4}[:：]?)$/)?.[1]?.trim() ||
+    cleanedSeg.trim();
+  const tailWithColon =
+    segTrimmed.match(/([^\s|]{1,30}(?:\s+[^\s|]{1,25}){0,4}[:：]?)$/)?.[1]?.trim() || tail4;
+  let candidate = tailWithColon || tail4;
+  if (candidate && countLabelOccurrencesBefore(fullTextBefore.slice(0, Math.max(0, fullTextBefore.length - segBeforeRaw.length)), candidate) > 0) {
+    const wider = segTrimmed.match(/([^\s|]{1,40}(?:\s+[^\s|]{1,30}){0,8}[:：]?)$/)?.[1]?.trim();
+    if (wider && wider.length > candidate.length) {
+      candidate = wider;
+    }
+  }
+  const trimmedFullBefore = fullTextBefore.trimEnd();
+  const priorSlice = trimmedFullBefore.slice(0, Math.max(0, trimmedFullBefore.length - candidate.length));
+  const priorCount = countLabelOccurrencesBefore(priorSlice, candidate);
+  return {
+    prefix: candidate,
+    occurrence: priorCount + 1,
+  };
+}
+
+function collectUnhighlightedUnderlinedValueSlots(
+  pXml: string,
+  pLocator: string,
+  sectionCtx: string,
+  existingSlots: OfflineFormSlot[]
+): OfflineFormSlot[] {
+  const rNodes = extractDirectNodesByTags(pXml, ['w:r']);
+  const extra: OfflineFormSlot[] = [];
+  const emittedTargets = new Set(
+    existingSlots.map((s) => `${s.mappedFieldKey}:${(s.docxTargetText || '').toLowerCase()}`)
+  );
+  let cumBeforeRun = '';
+  for (let rIdx = 0; rIdx < rNodes.length; rIdx++) {
+    const rXml = rNodes[rIdx].xml;
+    const rTxt = extractTextFromXmlFragment(rXml);
+    if (hasRunUnderline(rXml) && !hasWordHighlightMarker(rXml)) {
+      const tailLabelM = cumBeforeRun.match(/([^\n\r,，(（;；]{2,40}[:：])\s*$/);
+      if (tailLabelM) {
+        const rawPref = tailLabelM[1].trim();
+        const supKey = resolveContextualFieldKey(rawPref, sectionCtx);
+        if (['nationality', 'passportNumber', 'fatherIdOrPassport'].includes(supKey)) {
+          let uText = rTxt;
+          let lookIdx = rIdx + 1;
+          while (
+            lookIdx < rNodes.length &&
+            hasRunUnderline(rNodes[lookIdx].xml) &&
+            !hasWordHighlightMarker(rNodes[lookIdx].xml)
+          ) {
+            uText += extractTextFromXmlFragment(rNodes[lookIdx].xml);
+            lookIdx++;
+          }
+          const trimmedU = uText.trim();
+          const sig = `${supKey}:${trimmedU.toLowerCase()}`;
+          if (
+            trimmedU &&
+            trimmedU.length <= 45 &&
+            !/^[_\s\u00A0]+$/.test(trimmedU) &&
+            !emittedTargets.has(sig) &&
+            !existingSlots.some((s) => s.mappedFieldKey === supKey && s.docxLabelPrefix?.toLowerCase().includes(rawPref.toLowerCase().replace(/[:：]$/, '')))
+          ) {
+            emittedTargets.add(sig);
+            extra.push({
+              id: `slot_${pLocator}_ulv_${rIdx}`,
+              page: 1,
+              xPct: 0,
+              yPct: 0,
+              wPct: 0,
+              hPct: 0,
+              docxLocator: pLocator,
+              docxLabelPrefix: rawPref,
+              docxTargetText: trimmedU,
+              docxReplaceMode: 'replace_after_label',
+              detectedLabel: rawPref.replace(/[:：]\s*$/, '').trim(),
+              mappedFieldKey: supKey,
+              highlightSource: 'ai_detected',
+            });
+          }
+        }
+      }
+    }
+    cumBeforeRun += rTxt;
+  }
+  return extra;
 }
 
 function extractInlineSlotsFromParagraphXml(
@@ -1183,16 +1333,98 @@ function extractInlineSlotsFromParagraphXml(
     return [];
   }
 
-  // 1. Split-date line detection (plus any non-date field sharing the same line BEFORE the date label, e.g. "Passport No.:   Valid Until: 月 日 年")
+  const workingMarkedInit = extractTextWithBlankMarkersFromXmlFragment(pXml);
+
+  // 1. Split-date line detection (plus any non-date fields/blanks sharing the same line BEFORE the date label, e.g. "Passport No.:   Valid Until: 月 日 年" or LNPU guardian letter)
   const splitDates = extractSplitDateSlotsFromParagraph(pXml, pLocator, sectionCtx, labelHint);
   if (splitDates.length > 0) {
     const preDateSlots: OfflineFormSlot[] = [];
     const dateHeadMatch = plainText.match(
-      /(?:^|\s+)(有效期至|valid\s*(?:until|to)|出生日期|date\s*of\s*birth|签发日期|date\s*of\s*issue|学习期限|study\s*period|在校时间)\s*[:：]?/i
+      /(?:^|\s+|，|,)(有效期至|valid\s*(?:until|to)|出生日期|date\s*of\s*birth|签发日期|date\s*of\s*issue|学习期限自?|学习时间自?|study\s*period|在校时间)\s*[:：]?/i
     );
-    if (dateHeadMatch && dateHeadMatch.index && dateHeadMatch.index > 3) {
+    const markedHeadMatch = workingMarkedInit.match(
+      /(?:^|\s+|，|,)(有效期至|valid\s*(?:until|to)|出生日期|date\s*of\s*birth|签发日期|date\s*of\s*issue|学习期限自?|学习时间自?|study\s*period|在校时间)\s*[:：]?/i
+    );
+    if (dateHeadMatch && dateHeadMatch.index !== undefined && dateHeadMatch.index > 3) {
       const beforeDateRaw = plainText.slice(0, dateHeadMatch.index).trim();
-      if (beforeDateRaw && /[:：]\s*$/.test(beforeDateRaw)) {
+      const beforeDateMarked =
+        markedHeadMatch && markedHeadMatch.index !== undefined
+          ? workingMarkedInit.slice(0, markedHeadMatch.index)
+          : '';
+      const preBlankRegex = /(\[___\]|_{2,})/g;
+      const preBlankMatches = beforeDateMarked ? Array.from(beforeDateMarked.matchAll(preBlankRegex)) : [];
+
+      if (preBlankMatches.length > 0) {
+        let pEnd = 0;
+        let ubOcc = 0;
+        let usOcc = 0;
+        preBlankMatches.forEach((bm, bIdx) => {
+          const mStart = bm.index || 0;
+          if (mStart < pEnd) return;
+          const marker = bm[1];
+          const segBefore = beforeDateMarked.slice(pEnd, mStart);
+          const rawAfterPre = workingMarkedInit
+            .slice(mStart + marker.length)
+            .replace(/^[\s\u00A0_]+/, '');
+          const nextBlankPre = rawAfterPre.search(/\[___\]|_{2,}|\n|。/);
+          const afterRaw = (
+            nextBlankPre >= 0 ? rawAfterPre.slice(0, nextBlankPre) : rawAfterPre
+          ).slice(0, 40);
+          pEnd = mStart + marker.length;
+          const cleanedSeg = cleanInlineLabelCandidate(segBefore);
+          if (!cleanedSeg) return;
+          let key = resolveContextualFieldKey(cleanedSeg, sectionCtx, afterRaw);
+          if (key === 'custom') {
+            const fullPreWin = beforeDateMarked.slice(0, mStart).slice(-220);
+            if (fullPreWin && fullPreWin.length > cleanedSeg.length) {
+              key = resolveContextualFieldKey(fullPreWin, sectionCtx, afterRaw);
+            }
+          }
+          if (key === 'custom') return;
+          const { prefix: prefixTxt, occurrence: prefixOcc } = computeInlinePrefixAndOccurrence(
+            segBefore,
+            cleanedSeg,
+            beforeDateMarked.slice(0, mStart)
+          );
+          if (marker === '[___]') {
+            ubOcc++;
+            preDateSlots.push({
+              id: `slot_${pLocator}_preub_${bIdx}`,
+              page: 1,
+              xPct: 0,
+              yPct: 0,
+              wPct: 0,
+              hPct: 0,
+              docxLocator: pLocator,
+              docxLabelPrefix: prefixTxt,
+              docxLabelOccurrence: prefixOcc,
+              docxTargetText: `__UNDERLINE_BLANK__#${ubOcc}`,
+              docxReplaceMode: 'replace_sample',
+              detectedLabel: cleanedSeg,
+              mappedFieldKey: key,
+              highlightSource: 'ai_detected',
+            });
+          } else {
+            usOcc++;
+            preDateSlots.push({
+              id: `slot_${pLocator}_preus_${bIdx}`,
+              page: 1,
+              xPct: 0,
+              yPct: 0,
+              wPct: 0,
+              hPct: 0,
+              docxLocator: pLocator,
+              docxLabelPrefix: prefixTxt,
+              docxLabelOccurrence: prefixOcc,
+              docxTargetText: `__UNDERSCORE_BLANK__#${usOcc}`,
+              docxReplaceMode: 'replace_sample',
+              detectedLabel: cleanedSeg,
+              mappedFieldKey: key,
+              highlightSource: 'ai_detected',
+            });
+          }
+        });
+      } else if (beforeDateRaw && /[:：]\s*$/.test(beforeDateRaw)) {
         const preKey = resolveContextualFieldKey(beforeDateRaw, sectionCtx);
         if (
           preKey !== 'custom' &&
@@ -1218,7 +1450,13 @@ function extractInlineSlotsFromParagraphXml(
         }
       }
     }
-    return [...preDateSlots, ...splitDates];
+    const ulValueSlots = collectUnhighlightedUnderlinedValueSlots(
+      pXml,
+      pLocator,
+      sectionCtx,
+      [...preDateSlots, ...splitDates]
+    );
+    return [...preDateSlots, ...ulValueSlots, ...splitDates];
   }
 
   let workingMarked = extractTextWithBlankMarkersFromXmlFragment(pXml);
@@ -1255,10 +1493,13 @@ function extractInlineSlotsFromParagraphXml(
       if (mStart < prevEnd) continue;
       const marker = bm[1];
       const segmentBefore = workingMarked.slice(prevEnd, mStart);
-      const afterBlankRaw = workingMarked
+      const rawAfterBlank = workingMarked
         .slice(mStart + marker.length)
-        .replace(/^[\s\u00A0_]+/, '')
-        .slice(0, 40);
+        .replace(/^[\s\u00A0_]+/, '');
+      const nextBlankBound = rawAfterBlank.search(/\[___\]|_{2,}|\n|。/);
+      const afterBlankRaw = (
+        nextBlankBound >= 0 ? rawAfterBlank.slice(0, nextBlankBound) : rawAfterBlank
+      ).slice(0, 40);
       prevEnd = mStart + marker.length;
 
       // Skip false trailing marker when sample value was already right after "Country: REPUBLIQUE DE GUINEE [___]" unless there is an actual empty blank
@@ -1268,7 +1509,13 @@ function extractInlineSlotsFromParagraphXml(
       // If segmentBefore ended with "Label: SAMPLE_VAL" AND next marker was just trailing padding spaces, split out ONLY "Label:" and handle trailing values cleanly!
       const colonValM = cleanedSeg.match(/^([\s\S]{2,45}[:：])\s*([A-Za-z0-9@.+,'/ -]{2,})$/);
       const labelRaw = colonValM ? colonValM[1].replace(/[:：]\s*$/, '').trim() : cleanedSeg;
-      const key = resolveContextualFieldKey(labelRaw, sectionCtx, afterBlankRaw);
+      let key = resolveContextualFieldKey(labelRaw, sectionCtx, afterBlankRaw);
+      if (key === 'custom') {
+        const fullPrefixWindow = workingMarked.slice(0, mStart).slice(-220);
+        if (fullPrefixWindow && fullPrefixWindow.length > labelRaw.length) {
+          key = resolveContextualFieldKey(fullPrefixWindow, sectionCtx, afterBlankRaw);
+        }
+      }
       if (key === 'custom') continue;
 
       if (colonValM && colonValM[2].trim()) {
@@ -1292,8 +1539,11 @@ function extractInlineSlotsFromParagraphXml(
         continue;
       }
 
-      const tailLblWithColon =
-        cleanedSeg.trim().match(/([^\s|]{1,30}(?:\s+[^\s|]{1,25}){0,4}[:：]?)$/)?.[1] || labelRaw;
+      const { prefix: tailLblWithColon, occurrence: prefixOcc } = computeInlinePrefixAndOccurrence(
+        segmentBefore,
+        labelRaw,
+        workingMarked.slice(0, mStart)
+      );
 
       if (marker === '[___]') {
         underlineBlankOcc++;
@@ -1305,7 +1555,8 @@ function extractInlineSlotsFromParagraphXml(
           wPct: 0,
           hPct: 0,
           docxLocator: pLocator,
-          docxLabelPrefix: tailLblWithColon.trim(),
+          docxLabelPrefix: tailLblWithColon,
+          docxLabelOccurrence: prefixOcc,
           docxTargetText: `__UNDERLINE_BLANK__#${underlineBlankOcc}`,
           docxReplaceMode: 'replace_sample',
           detectedLabel: labelRaw,
@@ -1319,6 +1570,7 @@ function extractInlineSlotsFromParagraphXml(
         const sampleCandidate = sandwichedSampleM?.[1]?.trim() || '';
         const looksLikeNextInlineLabel =
           !sampleCandidate ||
+          /^[\/\-.,，;；、|]+$/.test(sampleCandidate) ||
           /(?:^|\s)(?:from|to|年|月|日|given\s*name|surname|nationality|email|phone|tel|address|occupation)\b/i.test(
             sampleCandidate
           );
@@ -1332,7 +1584,8 @@ function extractInlineSlotsFromParagraphXml(
             wPct: 0,
             hPct: 0,
             docxLocator: pLocator,
-            docxLabelPrefix: tailLblWithColon.trim(),
+            docxLabelPrefix: tailLblWithColon,
+            docxLabelOccurrence: prefixOcc,
             docxTargetText: sampleCandidate,
             docxReplaceMode: 'replace_after_label',
             detectedLabel: labelRaw,
@@ -1349,7 +1602,8 @@ function extractInlineSlotsFromParagraphXml(
             wPct: 0,
             hPct: 0,
             docxLocator: pLocator,
-            docxLabelPrefix: tailLblWithColon.trim(),
+            docxLabelPrefix: tailLblWithColon,
+            docxLabelOccurrence: prefixOcc,
             docxTargetText: `__UNDERSCORE_BLANK__#${underscoreOcc}`,
             docxReplaceMode: 'replace_sample',
             detectedLabel: labelRaw,
@@ -1358,6 +1612,12 @@ function extractInlineSlotsFromParagraphXml(
           });
         }
       }
+    }
+
+    // Catch any unhighlighted underlined values inside the narrative line (e.g. "Nationality: YEMENI")
+    const ulValueSlots = collectUnhighlightedUnderlinedValueSlots(pXml, pLocator, sectionCtx, out);
+    if (ulValueSlots.length > 0) {
+      out.push(...ulValueSlots);
     }
 
     // Catch any trailing "Postal Code: 00000" after the last [___]/____ on the same line
@@ -1641,8 +1901,11 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
       const headerMatchCount = cellMeta.filter((m) => isColumnHeaderCellText(m.text)).length;
       const isSectionBannerRow =
         cellMeta.length === 1 &&
-        cellMeta[0].colSpan >= 3 &&
-        rowMergedContext.trim().length > 0;
+        rowMergedContext.trim().length > 0 &&
+        (cellMeta[0].colSpan >= 3 ||
+          /^(?:[一二三四五六七八九十]+[、.]|\d+[.、])?\s*(?:家长信息|parent[\u2019']?s?\s*information|学生信息|student[\u2019']?s?\s*information)\s*$/i.test(
+            rowMergedContext.trim()
+          ));
       const isColumnHeaderRow =
         cellMeta.length >= 3 && headerMatchCount >= 3 && !isSectionBannerRow;
 
@@ -2080,7 +2343,7 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
               if (mappedKey === 'custom') {
                 const topicHead = text.split(/[:：]/)[0]?.trim() || '';
                 mappedKey = resolveCellOrParaKey(
-                  `${topicHead} ${grp.contextBefore || ''}`.trim() || label,
+                  (grp.fullBefore || `${topicHead} ${grp.contextBefore || ''}`).trim() || label,
                   grp.contextAfter
                 );
               }
@@ -2400,6 +2663,7 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
 
         if (hasHighlight) {
           const hlRuns = extractHighlightedGroups(directPXml);
+          const emittedKeysInPara = new Set<string>();
           if (hlRuns.length >= 2) {
             hlRuns.forEach((grp, hlIdx) => {
               const hlLoc = `${locator}:hl:${hlIdx}`;
@@ -2409,16 +2673,6 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
                 docSectionCtx,
                 grp.contextAfter
               );
-              if (mappedKey === 'custom') {
-                const topicHead = text.split(/[:：]/)[0]?.trim() || '';
-                if (topicHead) {
-                  mappedKey = resolveContextualFieldKey(
-                    `${topicHead} ${label} ${grp.text}`,
-                    docSectionCtx,
-                    grp.contextAfter
-                  );
-                }
-              }
               if (mappedKey === 'custom' && grp.fullBefore) {
                 mappedKey = resolveContextualFieldKey(
                   `${grp.fullBefore} ${grp.text}`.trim(),
@@ -2426,7 +2680,18 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
                   grp.contextAfter
                 );
               }
+              if (mappedKey === 'custom') {
+                const topicHead = text.split(/[:：]/)[0]?.trim() || '';
+                if (topicHead && topicHead !== text.trim()) {
+                  mappedKey = resolveContextualFieldKey(
+                    `${topicHead} ${label} ${grp.text}`,
+                    docSectionCtx,
+                    grp.contextAfter
+                  );
+                }
+              }
               if (!mappedKey.startsWith('checkbox') && mappedKey !== 'genderCheckText') {
+                emittedKeysInPara.add(mappedKey);
                 suggestedSlots.push({
                   id: `slot_${hlLoc}`,
                   page: 1,
@@ -2445,12 +2710,20 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
             });
           } else if (hlRuns.length === 1) {
             const singleGrp = hlRuns[0];
-            const mappedKey = resolveContextualFieldKey(
+            let mappedKey = resolveContextualFieldKey(
               singleGrp.contextBefore || text,
               docSectionCtx,
               singleGrp.contextAfter || singleGrp.text
             );
+            if (mappedKey === 'custom' && singleGrp.fullBefore) {
+              mappedKey = resolveContextualFieldKey(
+                `${singleGrp.fullBefore} ${singleGrp.text}`.trim(),
+                docSectionCtx,
+                singleGrp.contextAfter || singleGrp.text
+              );
+            }
             if (!mappedKey.startsWith('checkbox') && mappedKey !== 'genderCheckText') {
+              emittedKeysInPara.add(mappedKey);
               suggestedSlots.push({
                 id: `slot_${locator}`,
                 page: 1,
@@ -2469,6 +2742,73 @@ export async function parseDocxFormStructure(buffer: Buffer): Promise<{
                 highlightSource: 'word_highlight',
               });
             }
+          }
+
+          // Catch mixed narrative lines where a field after "Label:" is underlined but accidentally left unhighlighted (e.g. "Nationality: YEMENI)" inside a highlighted paragraph)
+          const rNodes = extractDirectNodesByTags(directPXml, ['w:r']);
+          let cumBeforeRun = '';
+          for (let rIdx = 0; rIdx < rNodes.length; rIdx++) {
+            const rXml = rNodes[rIdx].xml;
+            const rTxt = extractTextFromXmlFragment(rXml);
+            if (hasRunUnderline(rXml) && !hasWordHighlightMarker(rXml)) {
+              const tailLabelM = cumBeforeRun.match(/([^\n\r,，(（;；]{2,40}[:：])\s*$/);
+              if (tailLabelM) {
+                const rawPref = tailLabelM[1].trim();
+                const supKey = resolveContextualFieldKey(rawPref, docSectionCtx);
+                if (
+                  !emittedKeysInPara.has(supKey) &&
+                  ['nationality', 'passportNumber', 'fatherIdOrPassport', 'fatherName', 'fullName'].includes(supKey)
+                ) {
+                  let uText = rTxt;
+                  let lookIdx = rIdx + 1;
+                  while (
+                    lookIdx < rNodes.length &&
+                    hasRunUnderline(rNodes[lookIdx].xml) &&
+                    !hasWordHighlightMarker(rNodes[lookIdx].xml)
+                  ) {
+                    uText += extractTextFromXmlFragment(rNodes[lookIdx].xml);
+                    lookIdx++;
+                  }
+                  const trimmedU = uText.trim();
+                  if (trimmedU && !/^[_\s\u00A0]+$/.test(trimmedU)) {
+                    emittedKeysInPara.add(supKey);
+                    suggestedSlots.push({
+                      id: `slot_${locator}_sup_${rIdx}`,
+                      page: 1,
+                      xPct: 0,
+                      yPct: 0,
+                      wPct: 0,
+                      hPct: 0,
+                      docxLocator: locator,
+                      docxLabelPrefix: rawPref,
+                      docxTargetText: trimmedU,
+                      docxReplaceMode: 'replace_after_label',
+                      detectedLabel: rawPref.replace(/[:：]\s*$/, '').trim(),
+                      mappedFieldKey: supKey,
+                      highlightSource: 'ai_detected',
+                    });
+                  } else if (rTxt.length >= 2 || /<w:tab\b/i.test(rXml)) {
+                    emittedKeysInPara.add(supKey);
+                    suggestedSlots.push({
+                      id: `slot_${locator}_sup_${rIdx}`,
+                      page: 1,
+                      xPct: 0,
+                      yPct: 0,
+                      wPct: 0,
+                      hPct: 0,
+                      docxLocator: locator,
+                      docxLabelPrefix: rawPref,
+                      docxTargetText: '__UNDERLINE_BLANK__#1',
+                      docxReplaceMode: 'replace_sample',
+                      detectedLabel: rawPref.replace(/[:：]\s*$/, '').trim(),
+                      mappedFieldKey: supKey,
+                      highlightSource: 'ai_detected',
+                    });
+                  }
+                }
+              }
+            }
+            cumBeforeRun += rTxt;
           }
         } else {
           const inlineSlots = extractInlineSlotsFromParagraphXml(directPXml, locator, docSectionCtx);
@@ -2611,7 +2951,7 @@ function extractHighlightedGroups(xml: string): Array<{
       if (!inGroup) {
         inGroup = true;
         currentBefore = runningText.replace(/[:：]\s*$/, '').trim().slice(-64);
-        currentFullBefore = cumulativeText.replace(/\s+/g, ' ').trim().slice(-140);
+        currentFullBefore = cumulativeText.replace(/\s+/g, ' ').trim().slice(-220);
         currentGroupText = runRawTxt;
       } else {
         currentGroupText += runRawTxt;
@@ -2670,7 +3010,10 @@ export function heuristicFieldMap(rawLabel: string, contextAfter = ''): string {
     : '';
 
   if (/photo|picture|portrait|照片/.test(s)) return 'studentPhoto';
-  if (/^(?:months?\s*\/\s*years?|months?|years?)(?:\b|$)/.test(after)) {
+  if (/years?\s*old/.test(after) || /student.*age|applicant.*age/.test(s)) {
+    return 'studentAge';
+  }
+  if (/^(?:months?\s*\/\s*years?|months?|years?)(?:\b|$)(?!\s*old\b)/.test(after)) {
     return 'chineseStudyDuration';
   }
   if (/^(?:city|城市)(?:\b|[,，\s]|$)/.test(after)) {
@@ -2694,14 +3037,47 @@ export function heuristicFieldMap(rawLabel: string, contextAfter = ''): string {
   ) {
     return 'fullName';
   }
-  if (/years?\s*old/.test(after) || /student.*age|applicant.*age/.test(s)) {
-    return 'studentAge';
-  }
   if (/^,?\s*student\s+of\b/.test(after)) {
     return 'genderTitleCase';
   }
   if (/student\s+of\b/.test(s) && /^[\s,]*passport/i.test(after)) {
     return 'countryTitleCase';
+  }
+
+  // Anchored English slash study-date range ("study at ... from YYYY / MM / DD to YYYY / MM / DD")
+  const anchoredStudySlashMatch = s.match(
+    /(?:study\s+at\b|university\b|study\s*(?:period|duration)\b)[\s\S]{0,80}(\bfrom\b(?:\s*(?:\[___\]|_{2,}|\d{1,4}|\/|\bto\b))*)$/i
+  );
+  if (anchoredStudySlashMatch) {
+    const tail = anchoredStudySlashMatch[1];
+    const kwMatches = Array.from(tail.matchAll(/\b(from|to)\b/gi));
+    const lastKwMatch = kwMatches[kwMatches.length - 1];
+    if (lastKwMatch && lastKwMatch.index !== undefined) {
+      const isEnd = lastKwMatch[1].toLowerCase() === 'to';
+      const afterLastKw = tail.slice(lastKwMatch.index + lastKwMatch[0].length);
+      const slashCount = (afterLastKw.match(/\//g) || []).length;
+      if (slashCount === 0) return isEnd ? 'studyEndYear' : 'studyStartYear';
+      if (slashCount === 1) return isEnd ? 'studyEndMonth' : 'studyStartMonth';
+      if (slashCount >= 2) return isEnd ? 'studyEndDay' : 'studyStartDay';
+    }
+  }
+
+  // LNPU & Bilingual Guardian Authorization Letter rules
+  if (
+    /^[)\s,，]*(?:（\s*(?:家长|在华监护人|监护人)姓名|\(\s*(?:parent|guardian)[\u2019']?s\s*name)/i.test(
+      after
+    ) ||
+    (!afterUnit &&
+      /(?:本人正式授权|i\s+authorize)\s*(?:[a-z\s.'-]{0,40})?$/i.test(s) &&
+      !/（\s*学生姓名|\(\s*student[\u2019']?s\s*name|我的子女|my\s+child/i.test(after))
+  ) {
+    return 'fatherName';
+  }
+  if (
+    /^[)\s,，]*(?:（\s*学生姓名|\(\s*student[\u2019']?s\s*name)/i.test(after) ||
+    (!afterUnit && /(?:我的子女|send\s+my\s+child)\s*(?:[a-z\s.'-]{0,40})?$/i.test(s))
+  ) {
+    return 'fullName';
   }
 
   // Beihang Form #4 Part 1 (Guardian's Guarantee Letter) & Form #1 (Financial Guarantor Declaration)
@@ -2733,10 +3109,30 @@ export function heuristicFieldMap(rawLabel: string, contextAfter = ''): string {
   }
 
   if (
-    /passport\s*(no|num|#)|护照号|身份证件类型及号码|type\s*(?:&|and)\s*no\.?\s*of\s*identity\s*document|identity\s*document/.test(
+    !afterUnit &&
+    /passport\s*(no|num|#)|护照号|身份证号\/护照号|身份证件类型及号码|type\s*(?:&|and)\s*no\.?\s*of\s*identity\s*document|identity\s*document/.test(
       s
     )
   ) {
+    const lastParentIdx = Math.max(
+      s.lastIndexOf('家长'),
+      s.lastIndexOf('监护'),
+      s.lastIndexOf('父亲'),
+      s.lastIndexOf('parent'),
+      s.lastIndexOf('guardian'),
+      s.lastIndexOf('father'),
+      s.lastIndexOf('sponsor')
+    );
+    const lastStudentIdx = Math.max(
+      s.lastIndexOf('学生'),
+      s.lastIndexOf('子女'),
+      s.lastIndexOf('student'),
+      s.lastIndexOf('child'),
+      s.lastIndexOf('applicant')
+    );
+    if (lastParentIdx > lastStudentIdx && lastParentIdx >= 0) {
+      return 'fatherIdOrPassport';
+    }
     return 'passportNumber';
   }
   if (
@@ -2782,7 +3178,7 @@ export function heuristicFieldMap(rawLabel: string, contextAfter = ''): string {
   }
   if (/surname|family\s*name|last\s*name|\b姓\b|姓\s*\/\s*surname/.test(s)) return 'surname';
   if (/given\s*name|first\s*name|\b名\b/.test(s)) return 'givenName';
-  if (/sponsor.*relation|relationship.*to.*applicant|relation.*to.*student|与申请者的关系|与被监护人的关系|financial\s*support.*provided|support\s*will\s*be\s*provided\s*by/.test(s)) {
+  if (/sponsor.*relation|relationship.*to.*applicant|relation.*to.*student|与申请者的关系|与被监护人的关系|与学生关系|financial\s*support.*provided|support\s*will\s*be\s*provided\s*by/.test(s)) {
     return 'sponsorRelation';
   }
   if (/full\s*name\s*of\s*sponsor|sponsor.*name|经济担保人/.test(s)) return 'fatherName';
@@ -2834,10 +3230,31 @@ export function heuristicFieldMap(rawLabel: string, contextAfter = ''): string {
   if (/applying.*major|anticipated\s*major|intended\s*major|major\s*applied|拟学专业|申请专业|来校学习专业|field\s*of\s*study\s*in\b|major\s*of\s*study|学习专业/.test(s)) {
     return 'targetMajor';
   }
-  if (/(?:计划学习时间|study\s*duration|study\s*period|学习期限)/.test(s) && afterUnit) {
-    const isEnd = /(?:至|\bto\b)/.test(s);
+  const studyKwMatch = s.match(/(?:计划学习时间|study\s*duration|study\s*period|学习期限|学习时间)/i);
+  if (studyKwMatch && afterUnit) {
+    const toMatches = Array.from(
+      s.matchAll(/(?:至|\bto\b(?!\s+(?:study|send|attend|be|go|apply)\b))/gi)
+    );
+    const fromMatches = Array.from(s.matchAll(/(?:自|\bfrom\b)/gi));
+    const lastToIdx = toMatches.length > 0 ? (toMatches[toMatches.length - 1].index ?? -1) : -1;
+    const lastFromIdx =
+      fromMatches.length > 0 ? (fromMatches[fromMatches.length - 1].index ?? -1) : -1;
+    const isEnd = lastToIdx > lastFromIdx && lastToIdx >= 0;
     if (afterUnit === 'year') return isEnd ? 'studyEndYear' : 'studyStartYear';
     if (afterUnit === 'month') return isEnd ? 'studyEndMonth' : 'studyStartMonth';
+    if (afterUnit === 'day') return isEnd ? 'studyEndDay' : 'studyStartDay';
+  }
+  if (/(?:study\s+at\b|university\b|study\s*(?:period|duration)\b)[\s\S]*\bfrom\b/i.test(s)) {
+    const kwMatches = Array.from(s.matchAll(/\b(from|to)\b/gi));
+    const lastKwMatch = kwMatches[kwMatches.length - 1];
+    if (lastKwMatch && lastKwMatch.index !== undefined) {
+      const isEnd = lastKwMatch[1].toLowerCase() === 'to';
+      const afterLastKw = s.slice(lastKwMatch.index + lastKwMatch[0].length);
+      const slashCount = (afterLastKw.match(/\//g) || []).length;
+      if (slashCount === 0) return isEnd ? 'studyEndYear' : 'studyStartYear';
+      if (slashCount === 1) return isEnd ? 'studyEndMonth' : 'studyStartMonth';
+      if (slashCount >= 2) return isEnd ? 'studyEndDay' : 'studyStartDay';
+    }
   }
   if (/(?:study\s*period|学习期限).*from(?:[^a-z]|$)/.test(s)) return 'studyStartMmYyyy';
   if (/(?:study\s*period|学习期限).*to(?:[^a-z]|$)/.test(s)) return 'studyEndMmYyyy';
@@ -2878,13 +3295,13 @@ export function heuristicFieldMap(rawLabel: string, contextAfter = ''): string {
   }
   if (/date\s*of\s*birth|birth\s*date|dob|出生日期/.test(s)) return 'dateOfBirth';
   if (
-    /^(?:申请日期|日期|date)\s*[:：]?(?:\s+(?:\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{4}\s*\/\s*y.*))?$/i.test(
+    /^(?:签署日期|申请日期|日期|date)\s*[:：]?(?:\s+(?:\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{4}\s*\/\s*y.*))?$/i.test(
       s.trim()
     ) ||
-    /(?:^|\s|signature\s*[:：]?\s*)(?:申请日期|日期)\s*[:：]?\s*(?:date\b)?(?:\s+(?:\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{4}\s*\/\s*y.*))?$/i.test(
+    /(?:^|\s|signature\s*[:：]?\s*)(?:签署日期|申请日期|日期)\s*(?:date\b)?\s*[:：]?(?:\s*(?:\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{4}\s*\/\s*y.*))?$/i.test(
       s.trim()
     ) ||
-    /(?:^|[\s:：])(?:申请日期|日期)\s*[:：]?\s*(?:date\b|$)/i.test(s)
+    /(?:^|[\s:：])(?:签署日期|申请日期|日期)\s*(?:date\b)?\s*[:：]?$/i.test(s)
   ) {
     if (/^\d{4}\s*\/\s*y\s+\d{1,2}\s*\/\s*m/i.test(after)) return 'todayYmdSpacedUnits';
     if (/^\d{2}\/\d{2}\/\d{4}$/.test(after)) return 'todayDmy';
@@ -3089,6 +3506,7 @@ Rules (PERMANENT SYSTEM RULES FOR ALL NEWLY UPLOADED & ANALYZED FORMS):
 - For PDF/Image coordinates: xPct/yPct is the TOP-LEFT corner in percentage (0-100 across width/height). Look immediately to the LEFT of (xPct, yPct) or ABOVE (xPct, yPct) — or at table column headers above that column (like Education History or Family Members rows) — to understand what data belongs inside that highlighted box!
 - For DOCX locators (e.g. t:0:r:2:c:1, t:0:r:2:c:1:p:1, or p:14): look at the cell to the left, row context, or column header above it in the document structure.
 - DATE FIELDS (PERMANENT RULE): ALWAYS split Date of Birth, Valid Until / Passport Expiry, and Study Duration into Year, Month, Day slots matching exact template units (e.g. "月/日/年" or "Month/Day/Year")${isDocx ? ' using "__BEFORE_UNIT__:月#1", "__BEFORE_UNIT__:日#1", "__BEFORE_UNIT__:年#1"' : ''}. NEVER dump a single YYYY-MM-DD into a split Month/Day/Year cell!
+- LNPU (Liaoning Petrochemical University / 辽宁石油化工大学) GUARDIAN LETTER & TABLES: Page 1 parent/guardian name & ID/passport map to "fatherName" / "fatherIdOrPassport", Nationality -> "nationality", child/student name & passport -> "fullName" / "passportNumber", study period dates -> "studyStartYear"/"studyStartMonth"/"studyStartDay" and "studyEndYear"/"studyEndMonth"/"studyEndDay". Page 2 "签署日期 Date" -> "todayDate", Section I "一、家长信息 Parent Information" maps Name/Passport/Gender/Nationality/Relation/Phone/Email/Address -> "fatherName"/"fatherIdOrPassport"/"fatherGender"/"fatherNationality"/"sponsorRelation"/"fatherPhone"/"fatherEmail"/"fatherAddress", Section II "二、学生信息 Student Information" maps Name/Passport/DOB/Gender -> "fullName"/"passportNumber"/"dateOfBirth"/"gender".
 - EMERGENCY CONTACT & SPONSOR (PERMANENT RULE): NEVER map Emergency Contact ("紧急联系人") or Sponsor to refereeName / refereeTitle (MALISHAEDU/AGENT). Always map Emergency Contact Name -> "fatherName", Relationship -> "sponsorRelation", Tel -> "fatherPhone", Email/WeChat -> "fatherEmail".
 - ACADEMIC DEGREE, MAILING ADDRESS & STATIC FOOTERS (PERMANENT RULE): Map "Highest Academic Degree Obtained / 最后学历" -> "seniorHighStatus", "Mailing Address / 邮寄地址" -> "address", "Native Language / 母语" -> "nativeLanguage". Leave "教派(sect)" and static university emails/websites ("admissions@", ".edu.cn", "Website:") unmapped/skipped.
 - CHECKBOXES (PERMANENT RULE): Do NOT auto-check or modify checkboxes (☐/☑) unless explicitly instructed in MANDATORY USER FILLING PROMPT — skip checkbox slots cleanly.
@@ -3853,6 +4271,9 @@ export async function enrichPdfHighlightSlotsWithText(
         if (dateYearMatch || isYearRight) {
           mapped = hasToBefore ? 'studyEndYear' : 'studyStartYear';
           detectedLabel = hasToBefore ? 'Duration of Study To - Year' : 'Duration of Study From - Year';
+        } else if (isDayRight) {
+          mapped = hasToBefore ? 'studyEndDay' : 'studyStartDay';
+          detectedLabel = hasToBefore ? 'Duration of Study To - Day' : 'Duration of Study From - Day';
         } else {
           mapped = hasToBefore ? 'studyEndMonth' : 'studyStartMonth';
           detectedLabel = hasToBefore ? 'Duration of Study To - Month' : 'Duration of Study From - Month';
@@ -4076,6 +4497,9 @@ IMPORTANT PERMANENT RULES FOR EXACT IN-PLACE WORD TYPING:
      * Integrity Commitment Letter: "Type & No. of Identity Document / 身份证件类型及号码" -> "passportNumber"; "Date / 日期" -> "todayDmy".
      * Guardian's Letter of Guarantee: Part 1 "guardian for the [X] student" -> "fullName" (Student), "Mr./Miss [X]" -> "fatherName" (Father/Guardian); Part 2 Guardian's Personal Information -> Father's Name ("fatherName"), Sex ("sponsorGenderCheckText"), DOB ("fatherDobYear"/"fatherDobMonth"/"fatherDobDay"), Nationality ("nationality"), Relation ("sponsorRelation"), Tel/Mobile ("fatherPhone"), E-mail ("fatherEmail"), split Date ("todayYear"/"todayMonth"/"todayDay").
      * Recommendation for Admission: Student Name occurrences -> "fullName", Age ("18 years old") -> "studentAge", Passport No -> "passportNumber", Date -> "todayYmdSlash".
+   - LNPU (Liaoning Petrochemical University / 辽宁石油化工大学) RULES:
+     * Page 1 Authorization Letter: Parent/Guardian Name ("本人 [X]" / "本人正式授权 [X]" / "I, [X]" / "I authorize [X]") -> "fatherName", Parent/Guardian ID or Passport No -> "fatherIdOrPassport", Nationality -> "nationality", Child/Student Name ("我的子女 [X]" / "my child [X]") -> "fullName", Student Passport No -> "passportNumber", Study Duration -> "studyStartYear"/"studyStartMonth"/"studyStartDay" and "studyEndYear"/"studyEndMonth"/"studyEndDay".
+     * Page 2 Date & Tables: "签署日期 Date" -> "todayDate", Section I "一、家长信息 Parent Information" -> Father/Sponsor fields ("fatherName", "fatherIdOrPassport", "fatherGender", "fatherNationality", "sponsorRelation", "fatherPhone", "fatherEmail", "fatherAddress"), Section II "二、学生信息 Student Information" -> Student fields ("fullName", "passportNumber", "dateOfBirth", "gender").
    - PHOTO BOXES: "(PHOTO_BOX_VMERGE)", "[FLOATING_PHOTO_FRAME]", "(HAS_EMBEDDED_PHOTO)", or "Photo/照片" cells -> mappedFieldKey: "studentPhoto", docxReplaceMode: "photo". NEVER map "(VMERGE_CONT)" cells or empty top-right photo boxes to surname or any text!
 3. MANDATORY MAPPING RULES:
    - NEVER map Emergency Contact ("紧急联系人") or Sponsor to refereeName / refereeTitle (MALISHAEDU / AGENT). Always map Emergency Contact Name -> "fatherName", Relationship -> "sponsorRelation", Tel -> "fatherPhone", Email/WeChat -> "fatherEmail". Only "推荐人 / Information of Referees" uses referee* keys.
@@ -4185,6 +4609,17 @@ Return STRICT JSON ONLY:
         k
       );
 
+    const coveredNarrativeParaLocs = new Set(
+      parsedDocx.suggestedSlots
+        .filter((s) => {
+          const loc = s.docxLocator || '';
+          if (!loc) return false;
+          const countForLoc = parsedDocx.suggestedSlots.filter((x) => x.docxLocator === loc).length;
+          return countForLoc >= 3;
+        })
+        .map((s) => s.docxLocator || '')
+    );
+
     for (const ai of aiSpots) {
       const aiLoc = ai.docxLocator || '';
       const existingSlot = merged.find((m) => m.docxLocator === aiLoc);
@@ -4194,6 +4629,9 @@ Return STRICT JSON ONLY:
           existingSlot.mappedFieldKey = ai.mappedFieldKey;
           if (ai.detectedLabel) existingSlot.detectedLabel = ai.detectedLabel;
         }
+        continue;
+      }
+      if (coveredNarrativeParaLocs.has(aiLoc)) {
         continue;
       }
       if (isHighlightDrivenTemplate && ai.mappedFieldKey !== 'studentPhoto') {
@@ -4526,6 +4964,21 @@ export async function resolveOfflineFormValuesForStudent(
 
   const intakeYear = Number(todayMonth) >= 7 ? Number(todayYear) + 1 : Number(todayYear);
   const studyYears = isPhd ? 4 : isMaster ? 3 : 4;
+  const studyStartYearVal = ov.studyStartYear?.trim() || String(intakeYear);
+  const studyStartMonthVal = ov.studyStartMonth?.trim() || '09';
+  const studyStartDayVal = ov.studyStartDay?.trim() || '01';
+  const studyEndYearVal = ov.studyEndYear?.trim() || String(intakeYear + studyYears);
+  const studyEndMonthVal = ov.studyEndMonth?.trim() || '07';
+  const studyEndDayVal =
+    ov.studyEndDay?.trim() ||
+    (() => {
+      const y = Number(studyEndYearVal);
+      const m = Number(studyEndMonthVal);
+      if (y >= 1900 && m >= 1 && m <= 12) {
+        return String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0');
+      }
+      return '31';
+    })();
 
   const rawPob = (mergedCtx.placeOfBirth || '').trim();
   const pobParts = rawPob
@@ -4644,12 +5097,14 @@ export async function resolveOfflineFormValuesForStudent(
     passportExpiryDay,
     targetUniversity: mergedCtx.targetUniversity,
     targetMajor: mergedCtx.targetMajor,
-    studyStartYear: ov.studyStartYear?.trim() || String(intakeYear),
-    studyStartMonth: ov.studyStartMonth?.trim() || '09',
-    studyEndYear: ov.studyEndYear?.trim() || String(intakeYear + studyYears),
-    studyEndMonth: ov.studyEndMonth?.trim() || '07',
-    studyStartMmYyyy: `${ov.studyStartMonth?.trim() || '09'}-${ov.studyStartYear?.trim() || String(intakeYear)}`,
-    studyEndMmYyyy: `${ov.studyEndMonth?.trim() || '07'}-${ov.studyEndYear?.trim() || String(intakeYear + studyYears)}`,
+    studyStartYear: studyStartYearVal,
+    studyStartMonth: studyStartMonthVal,
+    studyStartDay: studyStartDayVal,
+    studyEndYear: studyEndYearVal,
+    studyEndMonth: studyEndMonthVal,
+    studyEndDay: studyEndDayVal,
+    studyStartMmYyyy: `${studyStartMonthVal}-${studyStartYearVal}`,
+    studyEndMmYyyy: `${studyEndMonthVal}-${studyEndYearVal}`,
     seniorHighSchool: senior.universityName,
     seniorHighDuration: senior.studyDuration,
     seniorHighStartYear: (senior.studyDuration || '').match(/(\d{4})[-/.]\d{1,2}/)?.[1] || '',
@@ -4712,6 +5167,9 @@ export async function resolveOfflineFormValuesForStudent(
       (hasFatherRecord ? mergedCtx.address : ''),
     sponsorRelation: father.relation || 'FATHER',
     fatherName: father.name,
+    fatherGender:
+      ov.fatherGender?.trim().toUpperCase() ||
+      (hasFatherRecord ? (sponsorIsFemale ? 'FEMALE' : 'MALE') : ''),
     fatherNationality: hasFatherRecord
       ? ov.fatherNationality?.trim() || mergedCtx.nationality
       : '',
@@ -5247,6 +5705,7 @@ const DERIVED_TO_CANONICAL_KEY: Record<string, string> = {
   passportExpiryMonth: 'passportExpiryDate',
   passportExpiryDay: 'passportExpiryDate',
   fatherNationality: 'nationality',
+  fatherGender: 'sponsorRelation',
   fatherContactCombined: 'fatherPhone',
   fatherDobYear: 'fatherDob',
   fatherDobMonth: 'fatherDob',
@@ -5291,8 +5750,10 @@ const AUTO_SKIP_KEYS = new Set([
   'motherRelation',
   'studyStartYear',
   'studyStartMonth',
+  'studyStartDay',
   'studyEndYear',
   'studyEndMonth',
+  'studyEndDay',
   'englishCheckText',
   'englishScore',
   'educationAchievement',
@@ -6498,6 +6959,7 @@ function replaceTextInsideDocxFragment(
         )
       );
     }
+    return fragmentXml;
   }
 
   // 0B. Underlined <w:tab/> or underlined-space blank (__UNDERLINE_BLANK__#N) -> center value inside underlined run & keep <w:tab/> aligned!
@@ -6505,15 +6967,26 @@ function replaceTextInsideDocxFragment(
     const { fullText, segments, runs } = buildConcatTextFromRuns(maskedXml);
     let searchFrom = 0;
     if (slot.docxLabelPrefix) {
-      const pIdx = fullText.toLowerCase().indexOf(slot.docxLabelPrefix.toLowerCase());
-      if (pIdx >= 0) searchFrom = pIdx + slot.docxLabelPrefix.length;
+      const pIdx = findNthLabelIndex(fullText, slot.docxLabelPrefix, slot.docxLabelOccurrence || 1);
+      if (pIdx < 0) return fragmentXml;
+      searchFrom = pIdx + slot.docxLabelPrefix.length;
     }
 
     const startSeg =
       segments.find((sg) => sg.textEnd > searchFrom) ||
       segments.find((sg) => sg.textEnd >= searchFrom);
     let rStartIdx = startSeg ? startSeg.runIdx : 0;
-    if (startSeg && searchFrom === startSeg.textEnd) rStartIdx = startSeg.runIdx + 1;
+    if (startSeg && searchFrom === startSeg.textEnd) {
+      rStartIdx = startSeg.runIdx + 1;
+    } else if (
+      startSeg &&
+      searchFrom > startSeg.textStart &&
+      searchFrom < startSeg.textEnd &&
+      !hasRunUnderline(runs[rStartIdx]?.xml || '') &&
+      /^[:：\s\u00A0]*$/.test(fullText.slice(searchFrom, startSeg.textEnd))
+    ) {
+      rStartIdx = startSeg.runIdx + 1;
+    }
 
     while (rStartIdx < runs.length) {
       const r = runs[rStartIdx].xml;
@@ -6572,6 +7045,7 @@ function replaceTextInsideDocxFragment(
         );
       }
     }
+    return fragmentXml;
   }
 
   // 0C. Literal underscore blank (__UNDERSCORE_BLANK__#N) -> absorb any sandwiched inline sample + trailing underscores, center value & apply <w:u w:val="single"/>!
@@ -6579,8 +7053,9 @@ function replaceTextInsideDocxFragment(
     const { fullText } = buildConcatTextFromRuns(maskedXml);
     let searchFrom = 0;
     if (slot.docxLabelPrefix) {
-      const pIdx = fullText.toLowerCase().indexOf(slot.docxLabelPrefix.toLowerCase());
-      if (pIdx >= 0) searchFrom = pIdx + slot.docxLabelPrefix.length;
+      const pIdx = findNthLabelIndex(fullText, slot.docxLabelPrefix, slot.docxLabelOccurrence || 1);
+      if (pIdx < 0) return fragmentXml;
+      searchFrom = pIdx + slot.docxLabelPrefix.length;
     }
     const tailText = fullText.slice(searchFrom);
     const uM = tailText.match(/_{2,}/);
@@ -6606,6 +7081,7 @@ function replaceTextInsideDocxFragment(
         })
       );
     }
+    return fragmentXml;
   }
 
   // 0D. Exact target text / Label-Prefix precision replacement (removing any surrounding underscores & applying Word underline when underscores existed)
@@ -6614,12 +7090,13 @@ function replaceTextInsideDocxFragment(
     let searchFrom = 0;
 
     if (slot.docxLabelPrefix) {
-      const pIdx = fullText.indexOf(slot.docxLabelPrefix);
+      const pIdx = findNthLabelIndex(
+        fullText,
+        slot.docxLabelPrefix,
+        slot.docxLabelOccurrence || 1
+      );
       if (pIdx >= 0) {
         searchFrom = pIdx + slot.docxLabelPrefix.length;
-      } else {
-        const lpIdx = fullText.toLowerCase().indexOf(slot.docxLabelPrefix.toLowerCase());
-        if (lpIdx >= 0) searchFrom = lpIdx + slot.docxLabelPrefix.length;
       }
     }
 

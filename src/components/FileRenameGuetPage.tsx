@@ -82,17 +82,23 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
 
   useEffect(() => {
     let active = true;
-    setLoadingStudents(true);
-    apiFetch<{ students: StudentCardItem[] }>('/api/students?limit=250')
-      .then((res) => {
-        if (active) setStudents(res?.students || []);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoadingStudents(false);
-      });
+    const fetchStudents = (showLoader: boolean) => {
+      if (showLoader) setLoadingStudents(true);
+      apiFetch<{ students: StudentCardItem[] }>('/api/students?limit=250')
+        .then((res) => {
+          if (active) setStudents(res?.students || []);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active && showLoader) setLoadingStudents(false);
+        });
+    };
+    fetchStudents(true);
+    const onStudentsUpdated = () => fetchStudents(false);
+    window.addEventListener('crm-students-updated', onStudentsUpdated);
     return () => {
       active = false;
+      window.removeEventListener('crm-students-updated', onStudentsUpdated);
     };
   }, [apiFetch]);
 
@@ -530,13 +536,13 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#5C3A4A] dark:text-[#E3AFC6]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#475569] dark:text-[#E3AFC6]">
             Guilin University of Electronic Technology · Document Packager
           </p>
-          <h1 className="font-serif-display mt-0.5 text-2xl font-bold text-[#141414] sm:text-3xl dark:text-[#FFF0F6]">
+          <h1 className="font-serif-display mt-0.5 text-2xl font-bold text-[#1E293B] sm:text-3xl dark:text-[#FFF0F6]">
             File Rename (GUET)
           </h1>
-          <p className="mt-1 text-sm text-[#2E1320] dark:text-[#E3AFC6]">
+          <p className="mt-1 text-sm text-[#475569] dark:text-[#E3AFC6]">
             Scan messy student files or load an existing portfolio to auto-identify GUET&apos;s 13 Chinese document names, leave missing slots unrenamed, and export a clean ZIP.
           </p>
         </div>
@@ -547,7 +553,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
               type="button"
               onClick={handleClearBatch}
               disabled={analyzing || exportingZip}
-              className="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border-2 border-[#141414] bg-white px-4 py-2 text-sm font-semibold text-[#141414] shadow-[2px_2px_0_#141414] transition hover:-translate-y-0.5 hover:bg-[#FEF9D7] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#FF8EB4]/50 dark:bg-[#2A1421] dark:text-[#FFF0F6] dark:shadow-[2px_2px_0_#09090B]"
+              className="neu-pill inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold text-[#1E293B] transition hover:text-[#2563EB] disabled:cursor-not-allowed disabled:opacity-50 dark:text-[#FFF0F6]"
             >
               <RefreshCw className="h-4 w-4" />
               <span>Clear Batch</span>
@@ -558,7 +564,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
             type="button"
             onClick={handleExportZip}
             disabled={exportingZip || analyzing || matchedItems.length === 0 || !cleanPassport}
-            className="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border-2 border-[#141414] bg-white px-5 py-2 text-sm font-semibold text-[#141414] shadow-[3px_3px_0_#141414] transition hover:-translate-y-0.5 hover:bg-[#FEF9D7] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#EFE94E] dark:bg-[#EFE94E] dark:text-[#141414]"
+            className="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border border-white/60 bg-[#EFE94E] px-5 py-2 text-sm font-bold text-[#141414] shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/15"
           >
             {exportingZip ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -575,30 +581,30 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
       </div>
 
       {/* Top Configuration & Student Identity Card */}
-      <section className="rounded-2xl border-2 border-[#141414] bg-white p-5 shadow-[4px_4px_0_#141414] dark:border-[#FF8EB4]/55 dark:bg-[#2A1421] dark:shadow-[4px_4px_0_#09090B]">
+      <section className="neu-card rounded-2xl p-5">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Student Portfolio Loader */}
           <div className="lg:col-span-5">
-            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#141414] dark:text-[#FFE4EF]">
+            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#1E293B] dark:text-[#FFE4EF]">
               <UserCheck className="h-3.5 w-3.5" />
               <span>Load From Existing Student Portfolio (Optional)</span>
             </label>
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#5C3A4A] dark:text-[#E3AFC6]" />
+                <Search className="pointer-events-none absolute top-[15px] left-3 h-3.5 w-3.5 text-[#475569] dark:text-[#E3AFC6]" />
                 <input
                   type="text"
                   value={studentQuery}
                   onChange={(e) => setStudentQuery(e.target.value)}
                   placeholder="Filter saved students..."
-                  className="mb-1.5 w-full rounded-lg border-2 border-[#141414] bg-white py-1.5 pr-3 pl-8 text-xs font-medium text-[#141414] placeholder:text-slate-400 focus:outline-none dark:border-[#FF8EB4]/40 dark:bg-[#190C14] dark:text-[#FFF0F6]"
+                  className="mb-2 w-full rounded-xl neu-inset py-1.5 pr-3 pl-8 text-xs font-medium text-[#1E293B] placeholder:text-slate-400 focus:outline-none dark:text-[#FFF0F6]"
                 />
                 <select
                   value={selectedStudentId}
                   onChange={(e) => applySelectedStudentMetadata(e.target.value)}
                   disabled={loadingStudents || analyzing}
                   aria-label="Select student portfolio"
-                  className="w-full rounded-xl border-2 border-[#141414] bg-white px-3 py-2 text-xs font-semibold text-[#141414] focus:outline-none dark:border-[#FF8EB4]/40 dark:bg-[#190C14] dark:text-[#FFF0F6]"
+                  className="w-full rounded-xl neu-inset px-3 py-2 text-xs font-semibold text-[#1E293B] focus:outline-none dark:text-[#FFF0F6]"
                 >
                   <option value="">
                     {loadingStudents
@@ -618,7 +624,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                 type="button"
                 onClick={handleAnalyzeSelectedStudentDocs}
                 disabled={!selectedStudentId || analyzing}
-                className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center justify-center gap-1.5 self-end whitespace-nowrap rounded-xl border-2 border-[#141414] bg-[#EFE94E] px-3.5 py-2 text-xs font-bold text-[#141414] shadow-[2px_2px_0_#141414] transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center justify-center gap-1.5 self-end whitespace-nowrap rounded-xl border border-white/60 bg-[#EFE94E] px-3.5 py-2 text-xs font-bold text-[#141414] shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/15"
               >
                 {analyzing ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -635,7 +641,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
             <div>
               <label
                 htmlFor="guet-passport-input"
-                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#141414] dark:text-[#FFE4EF]"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#1E293B] dark:text-[#FFE4EF]"
               >
                 Passport No. (Required)
               </label>
@@ -645,14 +651,14 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                 value={passportNumber}
                 onChange={(e) => setPassportNumber(e.target.value.toUpperCase())}
                 placeholder="e.g. A078885964"
-                className="w-full rounded-xl border-2 border-[#141414] bg-white px-3 py-2 font-mono text-sm font-bold text-[#141414] placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:border-[#FF8EB4]/45 dark:bg-[#190C14] dark:text-[#FFF0F6]"
+                className="w-full rounded-xl neu-inset px-3 py-2 font-mono text-sm font-bold text-[#1E293B] placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-[#FFF0F6]"
               />
             </div>
 
             <div>
               <label
                 htmlFor="guet-name-input"
-                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#141414] dark:text-[#FFE4EF]"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#1E293B] dark:text-[#FFE4EF]"
               >
                 Student Name (ZIP)
               </label>
@@ -662,14 +668,14 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                 value={studentName}
                 onChange={(e) => setStudentName(e.target.value.toUpperCase())}
                 placeholder="e.g. RAHMAN TANVIR"
-                className="w-full rounded-xl border-2 border-[#141414] bg-white px-3 py-2 text-sm font-semibold text-[#141414] placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:border-[#FF8EB4]/45 dark:bg-[#190C14] dark:text-[#FFF0F6]"
+                className="w-full rounded-xl neu-inset px-3 py-2 text-sm font-semibold text-[#1E293B] placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-[#FFF0F6]"
               />
             </div>
 
             <div>
               <label
                 htmlFor="guet-major-input"
-                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#141414] dark:text-[#FFE4EF]"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#1E293B] dark:text-[#FFE4EF]"
               >
                 Major (ZIP)
               </label>
@@ -679,18 +685,18 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                 value={majorName}
                 onChange={(e) => setMajorName(e.target.value.toUpperCase())}
                 placeholder="e.g. COMPUTER SCIENCE"
-                className="w-full rounded-xl border-2 border-[#141414] bg-white px-3 py-2 text-sm font-semibold text-[#141414] placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:border-[#FF8EB4]/45 dark:bg-[#190C14] dark:text-[#FFF0F6]"
+                className="w-full rounded-xl neu-inset px-3 py-2 text-sm font-semibold text-[#1E293B] placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-[#FFF0F6]"
               />
             </div>
 
-            <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-[#141414] bg-[#F5EE9D] px-3.5 py-2 text-xs text-[#141414] dark:border-[#FF8EB4]/35 dark:bg-[#190C14] dark:text-[#F5EE9D]">
+            <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 rounded-xl neu-inset px-3.5 py-2 text-xs text-[#1E293B] dark:text-[#F5EE9D]">
               <div className="flex min-w-0 items-center gap-2">
-                <Archive className="h-4 w-4 shrink-0" />
+                <Archive className="h-4 w-4 shrink-0 text-[#2563EB] dark:text-[#EFE94E]" />
                 <span className="font-bold uppercase tracking-wide shrink-0">ZIP Name:</span>
                 <span className="truncate font-mono font-bold">{zipPreviewName}</span>
               </div>
               {!cleanPassport && (
-                <span className="font-semibold text-[#7F1D1D] dark:text-[#FCA5A5]">
+                <span className="font-semibold text-[#B91C1C] dark:text-[#FCA5A5]">
                   Auto-filled when passport is scanned, or type Passport No. above
                 </span>
               )}
@@ -713,10 +719,8 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
             void handleUploadAndAnalyze(e.dataTransfer.files);
           }
         }}
-        className={`rounded-2xl border-2 border-dashed p-6 text-center transition ${
-          dragOver
-            ? 'border-[#0B1F3A] bg-[#FEF9D7] dark:border-[#EFE94E] dark:bg-[#2D1724]'
-            : 'border-[#141414]/45 bg-white hover:border-[#141414] dark:border-[#FF8EB4]/40 dark:bg-[#23101B]'
+        className={`neu-card rounded-3xl p-4 transition ${
+          dragOver ? 'ring-2 ring-[#2563EB]' : ''
         }`}
       >
         <input
@@ -732,8 +736,14 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
           }}
         />
 
-        <div className="mx-auto flex max-w-xl flex-col items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl border-2 border-[#141414] bg-[#EFE94E] text-[#141414] shadow-[2px_2px_0_#141414]">
+        <div
+          className={`flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed p-6 text-center transition ${
+            dragOver
+              ? 'border-[#2563EB] bg-[#2563EB]/5 dark:border-[#EFE94E]'
+              : 'border-[#94A3B8]/55 dark:border-[#FF8EB4]/35'
+          }`}
+        >
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/60 bg-[#EFE94E] text-[#141414] shadow-[4px_4px_10px_rgba(145,160,185,0.45)]">
             {analyzing ? (
               <Loader2 className="h-6 w-6 animate-spin" />
             ) : (
@@ -741,13 +751,13 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
             )}
           </div>
 
-          <div>
-            <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
+          <div className="max-w-xl">
+            <h2 className="font-serif-display text-lg font-bold text-[#1E293B] dark:text-[#FFF0F6]">
               {analyzing
                 ? 'Analyzing & Identifying Documents...'
                 : 'Drop Student Documents or Student ZIP Here'}
             </h2>
-            <p className="mt-1 text-xs text-[#5C3A4A] dark:text-[#E3AFC6]">
+            <p className="mt-1 text-xs text-[#475569] dark:text-[#E3AFC6]">
               {analyzing
                 ? analyzeStatus
                 : 'AI reads each document’s content (PDF, JPG, PNG, DOCX, or .zip) to distinguish originals vs English translations, read passport numbers, and map GUET Chinese filenames.'}
@@ -758,7 +768,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
             type="button"
             disabled={analyzing}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border-2 border-[#141414] bg-white px-4 py-2 text-xs font-semibold text-[#141414] shadow-[2px_2px_0_#141414] transition hover:-translate-y-0.5 hover:bg-[#FEF9D7] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#EFE94E] dark:bg-[#EFE94E] dark:text-[#141414]"
+            className="neu-pill inline-flex min-h-[40px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-bold text-[#2563EB] transition hover:brightness-98 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#EFE94E] dark:text-[#141414]"
           >
             <FolderOpen className="h-4 w-4" />
             <span>{items.length > 0 ? 'Add More Files' : 'Select Student Files'}</span>
@@ -769,7 +779,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
       {errorMessage && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-xl border-2 border-red-700 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900 dark:border-red-500/50 dark:bg-red-950/40 dark:text-red-200"
+          className="flex items-start gap-2.5 rounded-2xl border border-red-300 bg-red-50/90 px-4 py-3 text-xs font-semibold text-red-900 shadow-xs dark:border-red-500/50 dark:bg-red-950/40 dark:text-red-200"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{errorMessage}</span>
@@ -782,15 +792,15 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
         <section className="space-y-4 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-serif-display text-lg font-bold text-[#141414] dark:text-[#FFF0F6]">
+              <h2 className="font-serif-display text-lg font-bold text-[#1E293B] dark:text-[#FFF0F6]">
                 Identified Files &amp; Rename Mapping
               </h2>
-              <p className="text-xs text-[#5C3A4A] dark:text-[#E3AFC6]">
-                <span className="tabular-nums font-semibold text-[#141414] dark:text-[#FFF0F6]">
+              <p className="text-xs text-[#475569] dark:text-[#E3AFC6]">
+                <span className="tabular-nums font-semibold text-[#1E293B] dark:text-[#FFF0F6]">
                   {matchedItems.length}
                 </span>{' '}
                 renamed ·{' '}
-                <span className="tabular-nums font-semibold text-[#141414] dark:text-[#FFF0F6]">
+                <span className="tabular-nums font-semibold text-[#1E293B] dark:text-[#FFF0F6]">
                   {unmatchedItems.length}
                 </span>{' '}
                 unmatched (excluded from ZIP)
@@ -802,7 +812,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                 type="button"
                 onClick={handleExportZip}
                 disabled={exportingZip || analyzing || !cleanPassport}
-                className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border-2 border-[#141414] bg-white px-4 py-1.5 text-xs font-semibold text-[#141414] shadow-[2px_2px_0_#141414] transition hover:-translate-y-0.5 hover:bg-[#FEF9D7] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#EFE94E] dark:bg-[#EFE94E] dark:text-[#141414]"
+                className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border border-white/60 bg-[#EFE94E] px-4 py-1.5 text-xs font-bold text-[#141414] shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/15"
               >
                 {exportingZip ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -819,12 +829,12 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
           </div>
 
           {itemsWithNames.length === 0 ? (
-            <div className="rounded-2xl border-2 border-[#141414]/25 bg-white p-8 text-center dark:border-[#FF8EB4]/25 dark:bg-[#23101B]">
-              <FileText className="mx-auto h-8 w-8 text-[#5C3A4A] dark:text-[#E3AFC6]" />
-              <p className="mt-3 text-sm font-semibold text-[#141414] dark:text-[#FFF0F6]">
+            <div className="neu-card rounded-2xl p-8 text-center">
+              <FileText className="mx-auto h-8 w-8 text-[#475569] dark:text-[#E3AFC6]" />
+              <p className="mt-3 text-sm font-semibold text-[#1E293B] dark:text-[#FFF0F6]">
                 No files scanned yet
               </p>
-              <p className="mt-1 text-xs text-[#5C3A4A] dark:text-[#E3AFC6]">
+              <p className="mt-1 text-xs text-[#475569] dark:text-[#E3AFC6]">
                 Drop a student&apos;s raw PDFs/images/ZIP above or choose a saved student portfolio and click <strong>Scan Saved Docs</strong>.
               </p>
             </div>
@@ -839,10 +849,8 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                 return (
                   <div
                     key={item.id}
-                    className={`rounded-2xl border-2 p-4 transition ${
-                      isMatched
-                        ? 'border-[#141414] bg-white shadow-[3px_3px_0_#141414] dark:border-[#FF8EB4]/45 dark:bg-[#23101B] dark:shadow-[3px_3px_0_#09090B]'
-                        : 'border-[#141414]/30 bg-slate-50/75 dark:border-white/15 dark:bg-[#1C0D16]'
+                    className={`rounded-2xl p-4 transition ${
+                      isMatched ? 'neu-card' : 'neu-inset opacity-85'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -871,33 +879,33 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
 
                         <div className="pt-1">
                           {isMatched && item.renamedFileName ? (
-                            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#141414]/25 bg-[#F5EE9D] px-2.5 py-1.5 text-xs text-[#141414] dark:border-[#EFE94E]/35 dark:bg-[#2D1724] dark:text-[#EFE94E]">
-                              <FileCheck2 className="h-3.5 w-3.5 shrink-0" />
+                            <div className="flex flex-wrap items-center gap-2 rounded-xl neu-inset px-3 py-1.5 text-xs text-[#1E293B] dark:text-[#EFE94E]">
+                              <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-[#2563EB] dark:text-[#EFE94E]" />
                               <span className="font-mono font-bold break-all">
                                 {item.renamedFileName}
                               </span>
                               {spec && (
-                                <span className="ml-auto text-[11px] font-semibold text-[#5C3A4A] dark:text-[#E3AFC6]">
+                                <span className="ml-auto text-[11px] font-semibold text-[#475569] dark:text-[#E3AFC6]">
                                   #{spec.index} {spec.englishLabel}
                                 </span>
                               )}
                             </div>
                           ) : (
-                            <p className="text-xs font-medium text-[#5C3A4A] dark:text-[#E3AFC6]">
+                            <p className="text-xs font-medium text-[#475569] dark:text-[#E3AFC6]">
                               Not part of the 13 GUET slots — excluded from rename &amp; ZIP
                             </p>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex shrink-0 items-center gap-2">
                         <button
                           type="button"
                           onClick={() => void handlePreviewFile(item)}
                           disabled={loadingPreviewId === item.id}
                           title="Preview original document"
                           aria-label={`Preview ${item.originalFileName}`}
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-[#141414]/35 bg-white text-[#141414] transition hover:border-[#141414] hover:bg-[#FEF9D7] dark:border-white/20 dark:bg-[#190C14] dark:text-[#FFF0F6]"
+                          className="neu-pill inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-[#1E293B] transition hover:text-[#2563EB] dark:text-[#FFF0F6]"
                         >
                           {loadingPreviewId === item.id ? (
                             <Loader2 className="h-4 w-4 animate-spin" />
@@ -913,7 +921,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                             disabled={downloadingItemId === item.id || !cleanPassport}
                             title="Download single renamed file"
                             aria-label={`Download renamed ${item.renamedFileName || item.originalFileName}`}
-                            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-[#141414] bg-[#EFE94E] text-[#141414] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45"
+                            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-white/60 bg-[#EFE94E] text-[#141414] shadow-[3px_3px_8px_rgba(145,160,185,0.45)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45"
                           >
                             {downloadingItemId === item.id ? (
                               <Loader2 className="h-4 w-4 animate-spin" />
@@ -928,7 +936,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                           onClick={() => handleRemoveItem(item.id)}
                           title="Remove from batch"
                           aria-label={`Remove ${item.originalFileName}`}
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-[#141414]/30 bg-white text-[#5C3A4A] transition hover:border-red-600 hover:bg-red-50 hover:text-red-700 dark:border-white/20 dark:bg-[#190C14] dark:text-[#E3AFC6]"
+                          className="neu-pill inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-[#475569] transition hover:text-red-600 dark:text-[#E3AFC6]"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -936,10 +944,10 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                     </div>
 
                     {/* Manual Category Reassignment */}
-                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#141414]/10 pt-2.5 dark:border-white/10">
+                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#CBD5E1]/60 pt-2.5 dark:border-white/10">
                       <label
                         htmlFor={`guet-cat-${item.id}`}
-                        className="text-[11px] font-bold uppercase tracking-wider text-[#5C3A4A] dark:text-[#E3AFC6]"
+                        className="text-[11px] font-bold uppercase tracking-wider text-[#475569] dark:text-[#E3AFC6]"
                       >
                         GUET Slot:
                       </label>
@@ -949,7 +957,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                         onChange={(e) =>
                           handleChangeCategory(item.id, e.target.value as GuetSlotAssignment)
                         }
-                        className="min-w-0 flex-1 rounded-lg border border-[#141414]/40 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141414] focus:border-[#141414] focus:outline-none dark:border-[#FF8EB4]/35 dark:bg-[#190C14] dark:text-[#FFF0F6]"
+                        className="min-w-0 flex-1 rounded-xl neu-inset px-2.5 py-1.5 text-xs font-semibold text-[#1E293B] focus:outline-none dark:text-[#FFF0F6]"
                       >
                         <option value="unmatched">Unmatched — Do Not Rename</option>
                         {GUET_DOC_SLOTS.map((s) => (
@@ -969,22 +977,22 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
 
         {/* Right: GUET 13-Document Target Checklist */}
         <aside className="space-y-3 lg:col-span-5 lg:sticky lg:top-6 lg:self-start">
-          <div className="rounded-2xl border-2 border-[#141414] bg-white p-4 shadow-[4px_4px_0_#141414] dark:border-[#FF8EB4]/45 dark:bg-[#23101B] dark:shadow-[4px_4px_0_#09090B]">
-            <div className="flex items-center justify-between gap-2 border-b border-[#141414]/15 pb-3 dark:border-white/10">
+          <div className="neu-card rounded-2xl p-4">
+            <div className="flex items-center justify-between gap-2 border-b border-[#CBD5E1]/70 pb-3 dark:border-white/10">
               <div>
-                <h2 className="font-serif-display text-base font-bold text-[#141414] dark:text-[#FFF0F6]">
+                <h2 className="font-serif-display text-base font-bold text-[#1E293B] dark:text-[#FFF0F6]">
                   GUET 13-File Rename Checklist
                 </h2>
-                <p className="text-xs text-[#5C3A4A] dark:text-[#E3AFC6]">
+                <p className="text-xs text-[#475569] dark:text-[#E3AFC6]">
                   Missing documents stay blank and are skipped automatically.
                 </p>
               </div>
-              <span className="tabular-nums shrink-0 rounded-lg border border-[#141414] bg-[#EFE94E] px-2.5 py-1 text-xs font-bold text-[#141414]">
+              <span className="tabular-nums shrink-0 rounded-xl bg-[#EFE94E] px-2.5 py-1 text-xs font-bold text-[#141414] shadow-xs">
                 {coveredSlotCount} / {GUET_DOC_SLOTS.length}
               </span>
             </div>
 
-            <div className="mt-3 divide-y divide-[#141414]/10 dark:divide-white/10">
+            <div className="mt-3 divide-y divide-[#CBD5E1]/60 dark:divide-white/10">
               {GUET_DOC_SLOTS.map((slot) => {
                 const matchedForSlot = slotCoverageMap.get(slot.key) || [];
                 const isFound = matchedForSlot.length > 0;
@@ -1000,20 +1008,20 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                   >
                     <div className="flex min-w-0 items-start gap-2.5">
                       <span
-                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-[11px] font-bold tabular-nums ${
+                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-bold tabular-nums ${
                           isFound
-                            ? 'border-[#141414] bg-[#EFE94E] text-[#141414]'
-                            : 'border-[#141414]/25 bg-white text-[#5C3A4A] dark:border-white/20 dark:bg-[#190C14] dark:text-[#E3AFC6]'
+                            ? 'bg-[#EFE94E] text-[#141414] shadow-xs'
+                            : 'neu-inset text-[#475569] dark:text-[#E3AFC6]'
                         }`}
                       >
                         {isFound ? <CheckCircle2 className="h-3.5 w-3.5" /> : slot.index}
                       </span>
 
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#141414] dark:text-[#FFF0F6]">
+                        <p className="text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
                           {slot.englishLabel}
                         </p>
-                        <p className="truncate font-mono text-[11px] text-[#5C3A4A] dark:text-[#E3AFC6]">
+                        <p className="truncate font-mono text-[11px] text-[#475569] dark:text-[#E3AFC6]">
                           {isFound
                             ? matchedForSlot.map((m) => m.renamedFileName).join(', ')
                             : targetSample}
@@ -1025,7 +1033,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                       className={`shrink-0 text-[11px] font-semibold tabular-nums ${
                         isFound
                           ? 'text-emerald-700 dark:text-emerald-300'
-                          : 'text-[#5C3A4A]/75 dark:text-[#E3AFC6]/65'
+                          : 'text-[#475569]/75 dark:text-[#E3AFC6]/65'
                       }`}
                     >
                       {isFound
@@ -1039,12 +1047,12 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
               })}
             </div>
 
-            <div className="mt-4 border-t border-[#141414]/15 pt-3.5 dark:border-white/10">
+            <div className="mt-4 border-t border-[#CBD5E1]/70 pt-3.5 dark:border-white/10">
               <button
                 type="button"
                 onClick={handleExportZip}
                 disabled={exportingZip || analyzing || matchedItems.length === 0 || !cleanPassport}
-                className="flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border-2 border-[#141414] bg-[#0B1F3A] px-4 py-2.5 text-xs font-bold text-white shadow-[3px_3px_0_#141414] transition hover:-translate-y-0.5 hover:bg-[#16345d] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#EFE94E] dark:bg-[#EFE94E] dark:text-[#141414]"
+                className="flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-white/60 bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white shadow-[4px_4px_10px_rgba(145,160,185,0.48)] transition hover:bg-[#1d4ed8] disabled:cursor-not-allowed disabled:opacity-50 dark:border-transparent dark:bg-[#EFE94E] dark:text-[#141414]"
               >
                 {exportingZip ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -1057,7 +1065,7 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
                     : `Download All ${matchedItems.length} Renamed Files (ZIP)`}
                 </span>
               </button>
-              <p className="mt-2 text-center text-[11px] text-[#5C3A4A] dark:text-[#E3AFC6]">
+              <p className="mt-2 text-center text-[11px] text-[#475569] dark:text-[#E3AFC6]">
                 Temp scanned files are automatically deleted right after download so zero storage is used.
               </p>
             </div>
@@ -1071,50 +1079,50 @@ export function FileRenameGuetPage({ onNotify }: FileRenameGuetPageProps) {
           role="dialog"
           aria-modal="true"
           aria-label={`Preview ${previewState.title}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
           onClick={() => setPreviewState(null)}
         >
           <div
-            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border-2 border-[#141414] bg-white shadow-[6px_6px_0_#141414] dark:border-[#FF8EB4]/55 dark:bg-[#23101B]"
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl neu-card"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-3 border-b-2 border-[#141414]/15 bg-white px-4 py-3 dark:border-[#FF8EB4]/25 dark:bg-[#2A1421]">
-              <p className="truncate text-sm font-bold text-[#141414] dark:text-[#FFF0F6]">
+            <div className="flex items-center justify-between gap-3 border-b border-[#CBD5E1]/70 px-5 py-3.5 dark:border-white/10">
+              <p className="truncate text-sm font-bold text-[#1E293B] dark:text-[#FFF0F6]">
                 {previewState.title}
               </p>
               <button
                 type="button"
                 onClick={() => setPreviewState(null)}
                 aria-label="Close preview"
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#141414] bg-white text-[#141414] hover:bg-[#FEF9D7]"
+                className="neu-pill flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[#1E293B] hover:text-[#2563EB] dark:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-auto bg-slate-100 p-4 dark:bg-[#170B12]">
+            <div className="flex-1 overflow-auto bg-white p-4 dark:bg-[#170B12]">
               {previewState.mimeType.startsWith('image/') ? (
                 <img
                   src={previewState.objectUrl}
                   alt={previewState.title}
-                  className="mx-auto max-h-[75vh] rounded-lg border border-[#141414]/20 object-contain"
+                  className="mx-auto max-h-[75vh] rounded-xl object-contain shadow-md"
                 />
               ) : previewState.mimeType === 'application/pdf' ? (
                 <iframe
                   title={previewState.title}
                   src={previewState.objectUrl}
-                  className="h-[75vh] w-full rounded-lg border border-[#141414]/20 bg-white"
+                  className="h-[75vh] w-full rounded-xl bg-white shadow-md"
                 />
               ) : (
                 <div className="flex flex-col items-center justify-center py-16 text-center">
-                  <FileText className="h-10 w-10 text-[#5C3A4A] dark:text-[#E3AFC6]" />
-                  <p className="mt-3 text-sm font-semibold text-[#141414] dark:text-[#FFF0F6]">
+                  <FileText className="h-10 w-10 text-[#475569] dark:text-[#E3AFC6]" />
+                  <p className="mt-3 text-sm font-semibold text-[#1E293B] dark:text-[#FFF0F6]">
                     Inline preview is available for PDF and image files.
                   </p>
                   <a
                     href={previewState.objectUrl}
                     download={previewState.title}
-                    className="mt-4 inline-flex items-center gap-2 rounded-xl border-2 border-[#141414] bg-[#EFE94E] px-4 py-2 text-xs font-bold text-[#141414]"
+                    className="mt-4 inline-flex items-center gap-2 rounded-xl border border-white/60 bg-[#EFE94E] px-4 py-2 text-xs font-bold text-[#141414] shadow-[4px_4px_10px_rgba(145,160,185,0.45)]"
                   >
                     <Download className="h-4 w-4" />
                     <span>Open / Download Original</span>

@@ -1,10 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { GraduationCap, LogOut, Menu, Moon, Shield, Sun, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './lib/authContext';
 import { REQUIRE_LOGIN } from './lib/authConfig';
 import { DashboardPage } from './components/DashboardPage';
-import { MalishaEduHero } from './components/MalishaEduHero';
 import { ScanDocumentsPage } from './components/ScanDocumentsPage';
 import { StudentsPage } from './components/StudentsPage';
 import { StudentDetailPage } from './components/StudentDetailPage';
@@ -14,7 +13,6 @@ import { FileRenameGuetPage } from './components/FileRenameGuetPage';
 import { UniversityVaultModal } from './components/UniversityVaultModal';
 import {
   HeaderNavSwitcher,
-  WORKSPACE_NAV_ITEMS,
   type WorkspaceNavTab,
 } from './components/HeaderNavSwitcher';
 import { DEFAULT_CRM_CONTROL_CONFIG, type CrmControlConfig } from './types/crm';
@@ -28,14 +26,22 @@ interface ToastMessage {
 function AuthenticatedAppShell() {
   const { staffUser, loading, authError, signInWithGoogle, logout, apiFetch } = useAuth();
   const [activeTab, setActiveTab] = useState<WorkspaceNavTab>('dashboard');
+  const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceNavTab>>(
+    () => new Set<WorkspaceNavTab>(['dashboard'])
+  );
+  const [navOriginY, setNavOriginY] = useState<number>(18);
   const [selectedStudentId, setSelectedStudentId] = useState<number | null>(null);
   const [darkMode, setDarkMode] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [vaultOpen, setVaultOpen] = useState(false);
+  const mainRevealRef = useRef<HTMLDivElement | null>(null);
+  const hasMountedRevealRef = useRef(false);
   const [crmBrand, setCrmBrand] = useState({
     agencyName: DEFAULT_CRM_CONTROL_CONFIG.agencyName,
     agencySubtitle: DEFAULT_CRM_CONTROL_CONFIG.agencySubtitle,
+    heroTheme: DEFAULT_CRM_CONTROL_CONFIG.heroTheme,
+    heroFlagCountries: DEFAULT_CRM_CONTROL_CONFIG.heroFlagCountries,
   });
 
   useEffect(() => {
@@ -47,6 +53,8 @@ function AuthenticatedAppShell() {
           setCrmBrand({
             agencyName: res.config.agencyName,
             agencySubtitle: res.config.agencySubtitle,
+            heroTheme: res.config.heroTheme,
+            heroFlagCountries: res.config.heroFlagCountries,
           });
         }
       })
@@ -58,6 +66,8 @@ function AuthenticatedAppShell() {
         setCrmBrand({
           agencyName: detail.agencyName,
           agencySubtitle: detail.agencySubtitle,
+          heroTheme: detail.heroTheme,
+          heroFlagCountries: detail.heroFlagCountries,
         });
       }
     };
@@ -121,6 +131,75 @@ function AuthenticatedAppShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [staffUser]);
 
+  const handlePrefetchNav = useCallback((tab: WorkspaceNavTab) => {
+    setVisitedTabs((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!staffUser) return;
+    const t1 = window.setTimeout(() => {
+      setVisitedTabs((prev) => {
+        if (prev.has('students') && prev.has('scan')) return prev;
+        const next = new Set(prev);
+        next.add('students');
+        next.add('scan');
+        return next;
+      });
+    }, 260);
+    const t2 = window.setTimeout(() => {
+      setVisitedTabs((prev) => {
+        if (
+          prev.has('offline-forms') &&
+          prev.has('file-rename-guet') &&
+          prev.has('settings')
+        ) {
+          return prev;
+        }
+        const next = new Set(prev);
+        next.add('offline-forms');
+        next.add('file-rename-guet');
+        next.add('settings');
+        return next;
+      });
+    }, 700);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [staffUser]);
+
+  useEffect(() => {
+    if (!hasMountedRevealRef.current) {
+      hasMountedRevealRef.current = true;
+      return;
+    }
+    const el = mainRevealRef.current;
+    if (!el || typeof el.animate !== 'function') return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    el.getAnimations().forEach((anim) => anim.cancel());
+    el.animate(
+      [
+        { opacity: 0.92, transform: 'translate3d(-8px, 0, 0) scale(0.99)' },
+        { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+      ],
+      {
+        duration: 110,
+        easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+      }
+    );
+  }, [activeTab, selectedStudentId]);
+
   const notify = useCallback(
     (text: string, tone: 'success' | 'error' | 'info' = 'info') => {
       const id = Date.now() + Math.random();
@@ -136,10 +215,10 @@ function AuthenticatedAppShell() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-white dark:bg-[#170B12]">
         <div className="space-y-3 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border-2 border-[#141414] bg-white text-[#141414] shadow-[3px_3px_0_#141414] dark:border-[#FF8EB4] dark:bg-[#2A1421] dark:text-[#EFE94E]">
+          <div className="neu-pill mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-[#0B1F3A] dark:text-[#EFE94E]">
             <GraduationCap className="h-6 w-6 animate-pulse" />
           </div>
-          <p className="font-serif-display text-lg font-semibold text-[#141414] dark:text-[#FFF0F6]">
+          <p className="font-serif-display text-lg font-semibold text-[#1E293B] dark:text-[#FFF0F6]">
             Loading Student Application CRM...
           </p>
         </div>
@@ -151,30 +230,27 @@ function AuthenticatedAppShell() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-white p-4 dark:bg-[#170B12]">
         <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-md rounded-2xl border-2 border-[#141414] bg-white p-8 shadow-[6px_6px_0_#141414] dark:border-[#FF8EB4]/55 dark:bg-[#2A1421] dark:shadow-[6px_6px_0_#09090B]"
+          initial={{ opacity: 0, y: 12, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          className="neu-card w-full max-w-md rounded-3xl p-8 text-center"
         >
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border-2 border-[#141414] bg-[#EFE94E] text-[#141414]">
-              <GraduationCap className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="inline-block bg-[#EFE94E] px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.18em] text-[#141414]">
-                Admissions Intelligence
-              </p>
-              <h1 className="font-serif-display mt-1 text-2xl font-bold text-[#141414] dark:text-[#FFF0F6]">
-                Student Application CRM
-              </h1>
-            </div>
+          <div className="neu-pill mx-auto flex h-16 w-16 items-center justify-center rounded-full text-[#2563EB] dark:text-[#EFE94E]">
+            <GraduationCap className="h-7 w-7" />
           </div>
 
-          <p className="mt-4 rounded-xl border border-[#141414]/20 bg-white/85 p-3 text-sm text-[#141414] dark:border-white/10 dark:bg-[#190C14] dark:text-[#E3AFC6]">
+          <p className="mt-4 text-[11px] font-bold uppercase tracking-[0.22em] text-[#475569] dark:text-[#E3AFC6]">
+            {crmBrand.agencySubtitle}
+          </p>
+          <h1 className="font-serif-display mt-1 text-2xl font-bold tracking-tight text-[#1E293B] dark:text-[#FFF0F6]">
+            SIGN IN
+          </h1>
+
+          <p className="neu-inset mt-5 rounded-2xl px-4 py-3 text-xs leading-relaxed text-[#475569] dark:text-[#E3AFC6]">
             Sign in with your agency staff account to scan student files in parallel, verify Scholaro durations, and manage encrypted university portal credentials.
           </p>
 
           {authError && (
-            <div className="mt-4 rounded-lg border-2 border-red-700 bg-red-50 p-3 text-xs text-red-900 dark:border-red-500/40 dark:bg-red-950/30 dark:text-red-200">
+            <div className="mt-4 rounded-2xl border border-red-200 bg-red-50/85 p-3 text-xs text-red-900 dark:border-red-500/40 dark:bg-red-950/30 dark:text-red-200">
               {authError}
             </div>
           )}
@@ -182,39 +258,36 @@ function AuthenticatedAppShell() {
           <button
             type="button"
             onClick={signInWithGoogle}
-            className="mt-6 flex w-full cursor-pointer items-center justify-center gap-3 rounded-xl border-2 border-[#141414] bg-[#0B1F3A] px-5 py-3 text-sm font-semibold text-white shadow-[3px_3px_0_#141414] transition hover:-translate-y-0.5 hover:bg-[#16345d] dark:border-[#EFE94E] dark:bg-[#EFE94E] dark:text-[#141414]"
+            className="neu-pill mt-6 flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-full px-6 py-3.5 text-sm font-bold text-[#2563EB] hover:-translate-y-0.5 dark:text-[#EFE94E]"
           >
             <Shield className="h-4 w-4" />
-            Sign in with Google Staff Account
+            <span>Sign in with Google Staff Account</span>
           </button>
         </motion.div>
       </div>
     );
   }
 
-  const handleSelectNav = (tab: WorkspaceNavTab) => {
+  const handleSelectNav = (
+    tab: WorkspaceNavTab,
+    anchorRect?: { top: number; height: number; left: number; width: number }
+  ) => {
+    if (anchorRect && typeof window !== 'undefined' && window.innerHeight > 0) {
+      const centerRatio = ((anchorRect.top + anchorRect.height / 2) / window.innerHeight) * 100;
+      setNavOriginY(Math.max(8, Math.min(88, Math.round(centerRatio))));
+    }
+    handlePrefetchNav(tab);
     setSelectedStudentId(null);
     setActiveTab(tab);
     setMobileMenuOpen(false);
   };
-
-  const currentNavIndex = Math.max(
-    0,
-    WORKSPACE_NAV_ITEMS.findIndex((item) => item.id === activeTab)
-  );
-  const prevNavItem =
-    WORKSPACE_NAV_ITEMS[
-      (currentNavIndex - 1 + WORKSPACE_NAV_ITEMS.length) % WORKSPACE_NAV_ITEMS.length
-    ];
-  const nextNavItem =
-    WORKSPACE_NAV_ITEMS[(currentNavIndex + 1) % WORKSPACE_NAV_ITEMS.length];
 
   const renderSidebarContent = (pillId: string) => (
     <div className="flex h-full flex-col justify-between">
       {/* Top Brand + Workspace Nav */}
       <div>
         <div
-          className="flex items-center justify-between gap-2 border-b-2 border-[#141414]/15 bg-white px-4 py-4 select-none dark:border-[#FF8EB4]/20 dark:bg-[#2A1421]"
+          className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-4 py-4 select-none dark:border-[#FF8EB4]/20 dark:bg-[#2A1421]"
           onDoubleClick={() => {
             if (staffUser.role === 'admin') setVaultOpen(true);
           }}
@@ -231,7 +304,7 @@ function AuthenticatedAppShell() {
                   ? 'Double-click or press Ctrl+Shift+U for University Vault'
                   : crmBrand.agencyName
               }
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border-2 border-[#141414] bg-[#EFE94E] text-[#141414] shadow-[2px_2px_0_#141414] transition hover:brightness-105 dark:border-[#FF8EB4]/60"
+              className="neu-pill flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[#2563EB] dark:text-[#EFE94E]"
             >
               <GraduationCap className="h-5 w-5" />
             </button>
@@ -263,6 +336,7 @@ function AuthenticatedAppShell() {
             activeTab={activeTab}
             isStudentDetail={selectedStudentId !== null}
             onChange={handleSelectNav}
+            onPrefetch={handlePrefetchNav}
             orientation="vertical"
             pillId={pillId}
           />
@@ -270,12 +344,12 @@ function AuthenticatedAppShell() {
       </div>
 
       {/* Bottom Workspace Info & Controls */}
-      <div className="space-y-2.5 border-t-2 border-[#141414]/15 bg-white px-3.5 py-3.5 dark:border-[#FF8EB4]/20 dark:bg-[#23101B]">
-        <div className="rounded-lg border-2 border-[#141414] bg-[#F5EE9D] px-2.5 py-1.5 shadow-[2px_2px_0_#141414] dark:border-[#FF8EB4]/25 dark:bg-[#2D1724]">
-          <p className="truncate text-xs font-bold text-[#141414] dark:text-[#FFF0F6]">
+      <div className="space-y-2.5 border-t border-slate-200/80 bg-white px-3.5 py-3.5 dark:border-[#FF8EB4]/20 dark:bg-[#23101B]">
+        <div className="neu-inset rounded-xl px-3 py-2">
+          <p className="truncate text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
             CRM Workspace
           </p>
-          <p className="truncate text-[11px] font-semibold text-[#5C3A4A] dark:text-[#E3AFC6]">
+          <p className="truncate text-[11px] font-semibold text-[#475569] dark:text-[#E3AFC6]">
             {staffUser.role === 'admin' ? 'Admin Staff' : staffUser.displayName || 'Staff Member'}
           </p>
         </div>
@@ -285,7 +359,7 @@ function AuthenticatedAppShell() {
           onClick={() => setDarkMode((v) => !v)}
           aria-label="Toggle dark mode"
           title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-[#141414] bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-[#141414] shadow-[2px_2px_0_#141414] transition hover:-translate-y-0.5 hover:bg-[#FEF9D7] dark:border-[#FF8EB4]/50 dark:bg-[#2A1421] dark:text-[#FFF0F6] dark:shadow-[2px_2px_0_#09090B] dark:hover:bg-[#381B2C]"
+          className="neu-pill flex w-full cursor-pointer items-center justify-center gap-2 rounded-full px-3 py-2 text-xs font-bold whitespace-nowrap text-[#2563EB] hover:-translate-y-0.5 dark:text-[#FFF0F6]"
         >
           {darkMode ? <Sun className="h-3.5 w-3.5 shrink-0" /> : <Moon className="h-3.5 w-3.5 shrink-0" />}
           <span>{darkMode ? 'Light' : 'Dark'}</span>
@@ -297,7 +371,7 @@ function AuthenticatedAppShell() {
             onClick={logout}
             aria-label="Sign out"
             title="Sign out"
-            className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border-2 border-[#141414]/40 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-[#141414] transition hover:border-red-600 hover:bg-red-50 hover:text-red-700 dark:border-white/20 dark:bg-[#190C14] dark:text-[#E3AFC6] dark:hover:border-red-500/50 dark:hover:bg-red-950/30 dark:hover:text-red-300"
+            className="neu-pill flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold whitespace-nowrap text-[#475569] hover:text-red-700 dark:text-[#E3AFC6] dark:hover:text-red-300"
           >
             <LogOut className="h-3.5 w-3.5 shrink-0" />
             <span>Sign out</span>
@@ -308,14 +382,14 @@ function AuthenticatedAppShell() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-[#141414] transition-colors md:flex-row dark:bg-[#170B12] dark:text-[#FFF0F6]">
+    <div className="flex min-h-screen flex-col bg-white text-[#1E293B] transition-colors md:flex-row dark:bg-[#170B12] dark:text-[#FFF0F6]">
       {/* Mobile Compact Header Bar (< md) */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b-2 border-[#141414] bg-white/95 px-4 py-2.5 backdrop-blur-md md:hidden dark:border-[#FF8EB4]/40 dark:bg-[#24111C]/95">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-4 py-2.5 shadow-[0_6px_16px_rgba(145,160,185,0.28)] backdrop-blur-md md:hidden dark:border-[#FF8EB4]/40 dark:bg-[#24111C]/95">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#141414] bg-[#EFE94E] text-[#141414]">
+          <div className="neu-pill flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#2563EB] dark:text-[#EFE94E]">
             <GraduationCap className="h-4 w-4" />
           </div>
-          <span className="font-serif-display truncate text-sm font-bold text-[#141414] dark:text-[#FFF0F6]">
+          <span className="font-serif-display truncate text-sm font-bold text-[#1E293B] dark:text-[#FFF0F6]">
             {crmBrand.agencyName}
           </span>
         </div>
@@ -324,7 +398,7 @@ function AuthenticatedAppShell() {
           type="button"
           onClick={() => setMobileMenuOpen(true)}
           aria-label="Open workspace sidebar"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-[#141414] bg-white text-[#141414] dark:border-[#FF8EB4]/45 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
+          className="neu-pill flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#1E293B] dark:text-[#FFF0F6]"
         >
           <Menu className="h-4 w-4" />
         </button>
@@ -333,7 +407,7 @@ function AuthenticatedAppShell() {
       {/* Desktop Left Sticky Sidebar (>= md) */}
       <aside
         aria-label="Primary Workspace Sidebar"
-        className="hidden md:sticky md:top-0 md:z-20 md:flex md:h-screen md:w-[238px] lg:w-[252px] md:shrink-0 md:flex-col md:border-r-2 md:border-[#141414]/15 md:bg-white dark:md:border-[#FF8EB4]/25 dark:md:bg-[#200E18]"
+        className="hidden md:sticky md:top-0 md:z-20 md:flex md:h-screen md:w-[238px] lg:w-[252px] md:shrink-0 md:flex-col md:border-r md:border-slate-200/80 md:bg-white md:shadow-[6px_0_20px_rgba(154,169,194,0.22)] dark:md:border-[#FF8EB4]/25 dark:md:bg-[#200E18]"
       >
         {renderSidebarContent('desktop-sidebar-nav-pill')}
       </aside>
@@ -354,7 +428,7 @@ function AuthenticatedAppShell() {
               animate={{ x: 0, transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] } }}
               exit={{ x: -272, transition: { duration: 0.18 } }}
               aria-label="Mobile Workspace Sidebar"
-              className="fixed inset-y-0 left-0 z-50 w-[260px] border-r-2 border-[#141414] bg-white shadow-2xl md:hidden dark:border-[#FF8EB4]/35 dark:bg-[#200E18]"
+              className="fixed inset-y-0 left-0 z-50 w-[260px] border-r border-slate-200/80 bg-white shadow-2xl md:hidden dark:border-[#FF8EB4]/35 dark:bg-[#200E18]"
             >
               {renderSidebarContent('mobile-sidebar-nav-pill')}
             </motion.aside>
@@ -362,89 +436,138 @@ function AuthenticatedAppShell() {
         )}
       </AnimatePresence>
 
-      {/* Main Content */}
-      <main className="relative min-w-0 flex-1 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8">
-        {!(activeTab === 'dashboard' && selectedStudentId === null) && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none fixed inset-x-0 top-[57px] bottom-0 z-0 overflow-hidden px-4 py-6 sm:px-6 md:left-[238px] md:top-0 lg:left-[252px] lg:px-8"
-          >
-            <MalishaEduHero backdropMode />
-          </div>
-        )}
-
+      {/* Main Content — Keep-Alive Instant Switching + GPU Origin Reveal */}
+      <main className="relative min-w-0 flex-1 overflow-x-hidden bg-white px-4 py-6 sm:px-6 lg:px-8 dark:bg-[#170B12]">
         <div
           className={`relative z-10 mx-auto w-full ${
-            activeTab === 'dashboard' && selectedStudentId === null
+            (activeTab === 'dashboard' || activeTab === 'students') &&
+            selectedStudentId === null
               ? 'max-w-none'
               : 'max-w-6xl'
           }`}
         >
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={`${activeTab}-${selectedStudentId ?? 'list'}`}
-              initial={{ opacity: 0, x: -64 }}
-              animate={{
-                opacity: 1,
-                x: 0,
-                transition: { duration: 0.62, ease: [0.22, 1, 0.36, 1] },
-              }}
-              exit={{
-                opacity: 0,
-                x: 36,
-                transition: { duration: 0.22 },
-              }}
-            >
-              {selectedStudentId !== null ? (
-                <StudentDetailPage
-                  studentId={selectedStudentId}
-                  onBack={() => {
-                    setSelectedStudentId(null);
-                    setActiveTab('students');
-                  }}
-                  onNotify={notify}
-                />
-              ) : activeTab === 'dashboard' ? (
+          <div
+            ref={mainRevealRef}
+            style={{
+              transformOrigin: `0% ${navOriginY}%`,
+              willChange: 'transform, opacity',
+            }}
+          >
+            {selectedStudentId !== null && (
+              <StudentDetailPage
+                key={selectedStudentId}
+                studentId={selectedStudentId}
+                onBack={() => {
+                  setSelectedStudentId(null);
+                  setActiveTab('students');
+                }}
+                onNotify={notify}
+              />
+            )}
+
+            {visitedTabs.has('dashboard') && (
+              <div
+                className={
+                  selectedStudentId === null && activeTab === 'dashboard'
+                    ? 'block'
+                    : 'hidden'
+                }
+              >
                 <DashboardPage
-                  onPrevious={() => handleSelectNav(prevNavItem.id)}
-                  onNext={() => handleSelectNav(nextNavItem.id)}
-                  previousLabel={prevNavItem.label}
-                  nextLabel={nextNavItem.label}
+                  active={selectedStudentId === null && activeTab === 'dashboard'}
+                  heroTheme={crmBrand.heroTheme}
+                  heroFlagCountries={crmBrand.heroFlagCountries}
+                  onSelectStudent={(id) => setSelectedStudentId(id)}
+                  onNavigateTab={(tab) => handleSelectNav(tab)}
                 />
-              ) : activeTab === 'scan' ? (
+              </div>
+            )}
+
+            {visitedTabs.has('scan') && (
+              <div
+                className={
+                  selectedStudentId === null && activeTab === 'scan'
+                    ? 'block'
+                    : 'hidden'
+                }
+              >
                 <ScanDocumentsPage
                   onSavedStudent={(id) => {
+                    window.dispatchEvent(new CustomEvent('crm-students-updated'));
                     setSelectedStudentId(id);
                     setActiveTab('students');
                   }}
                   onNotify={notify}
                 />
-              ) : activeTab === 'students' ? (
+              </div>
+            )}
+
+            {visitedTabs.has('students') && (
+              <div
+                className={
+                  selectedStudentId === null && activeTab === 'students'
+                    ? 'block'
+                    : 'hidden'
+                }
+              >
                 <StudentsPage
                   onSelectStudent={(id) => setSelectedStudentId(id)}
                   onStartScan={() => {
+                    handlePrefetchNav('scan');
                     setSelectedStudentId(null);
                     setActiveTab('scan');
                   }}
                   onNotify={notify}
                 />
-              ) : activeTab === 'offline-forms' ? (
+              </div>
+            )}
+
+            {visitedTabs.has('offline-forms') && (
+              <div
+                className={
+                  selectedStudentId === null && activeTab === 'offline-forms'
+                    ? 'block'
+                    : 'hidden'
+                }
+              >
                 <OfflineFormPage onNotify={notify} />
-              ) : activeTab === 'file-rename-guet' ? (
+              </div>
+            )}
+
+            {visitedTabs.has('file-rename-guet') && (
+              <div
+                className={
+                  selectedStudentId === null && activeTab === 'file-rename-guet'
+                    ? 'block'
+                    : 'hidden'
+                }
+              >
                 <FileRenameGuetPage onNotify={notify} />
-              ) : (
+              </div>
+            )}
+
+            {visitedTabs.has('settings') && (
+              <div
+                className={
+                  selectedStudentId === null && activeTab === 'settings'
+                    ? 'block'
+                    : 'hidden'
+                }
+              >
                 <AdminSettingsPage
                   onNotify={notify}
                   onConfigSaved={(cfg) =>
                     setCrmBrand({
                       agencyName: cfg.agencyName,
                       agencySubtitle: cfg.agencySubtitle,
+                      heroTheme: cfg.heroTheme,
+                      heroFlagCountries: cfg.heroFlagCountries,
                     })
                   }
                 />
-              )}
-            </motion.div>
-          </AnimatePresence>
+              </div>
+            )}
+          </div>
         </div>
       </main>
 
@@ -463,12 +586,12 @@ function AuthenticatedAppShell() {
               initial={{ opacity: 0, y: 14, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.96 }}
-              className={`rounded-xl border-2 px-4 py-3 text-xs font-semibold shadow-[3px_3px_0_#141414] ${
+              className={`rounded-2xl px-4 py-3 text-xs font-semibold ${
                 t.tone === 'success'
-                  ? 'border-[#141414] bg-[#EFE94E] text-[#141414]'
+                  ? 'neu-card text-[#0B1F3A] dark:text-[#EFE94E]'
                   : t.tone === 'error'
-                  ? 'border-[#141414] bg-red-600 text-white'
-                  : 'border-[#141414] bg-white text-[#141414]'
+                  ? 'border border-red-300 bg-red-600 text-white shadow-lg'
+                  : 'neu-card text-[#1E293B] dark:text-[#FFF0F6]'
               }`}
             >
               {t.text}

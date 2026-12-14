@@ -228,10 +228,10 @@ export function LeaveApplicationBoxModal({
 
   const missingKeySet = new Set(coverage.missingFields.map((f) => f.key));
   const fieldInputCls = (key: keyof LeaveApplicationData) =>
-    `w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold outline-none transition ${
+    `neu-inset w-full rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none transition ${
       missingKeySet.has(key)
-        ? 'border-[#141414] bg-[#F5EE9D] text-[#141414] focus:bg-[#FEF9D7] dark:border-[#EFE94E]/60 dark:bg-[#3A2210] dark:text-[#FFF0F6]'
-        : 'border-[#141414]/30 bg-white text-[#141414] focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-[#FF8EB4]/35 dark:bg-[#190C14] dark:text-[#FFF0F6]'
+        ? 'ring-2 ring-[#EAB308]/60 text-[#1E293B] dark:text-[#FFF0F6]'
+        : 'text-[#1E293B] dark:text-[#FFF0F6]'
     }`;
 
   return (
@@ -241,19 +241,19 @@ export function LeaveApplicationBoxModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border-2 border-[#141414] bg-white shadow-[6px_6px_0_#141414] dark:border-[#FF8EB4]/55 dark:bg-[#2A1421] dark:shadow-[6px_6px_0_#09090B]"
+        className="neu-card flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b-2 border-[#141414] bg-white px-6 py-4 text-[#141414] dark:border-[#FF8EB4]/40">
+        <div className="flex items-start justify-between gap-4 border-b border-slate-300/60 px-6 py-4 text-[#1E293B] dark:border-white/15 dark:text-[#FFF2F7]">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-[#141414] bg-[#EFE94E] text-[#141414]">
+            <div className="neu-pill flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#2563EB] dark:text-[#EFE94E]">
               <CalendarClock className="h-5 w-5" />
             </div>
             <div>
-              <p className="inline-block rounded border border-[#141414] bg-[#EFE94E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#141414]">
+              <p className="inline-block rounded-lg bg-[#EFE94E] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#141414]">
                 Offline Document Generator
               </p>
-              <h2 className="font-serif-display mt-0.5 text-xl font-bold text-[#141414]">
+              <h2 className="font-serif-display mt-0.5 text-xl font-bold text-[#1E293B] dark:text-[#FFF2F7]">
                 Leave Application Box
               </h2>
             </div>
@@ -263,7 +263,7 @@ export function LeaveApplicationBoxModal({
             <button
               type="button"
               onClick={handleReset}
-              className="rounded-lg border border-[#141414] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141414] hover:bg-[#FEF9D7]"
+              className="neu-pill rounded-xl px-3 py-1.5 text-xs font-semibold text-[#1E293B] dark:text-[#FFF2F7]"
             >
               Reset
             </button>
@@ -271,7 +271,7 @@ export function LeaveApplicationBoxModal({
               type="button"
               onClick={onClose}
               aria-label="Close Leave Application modal"
-              className="rounded-lg border border-[#141414] bg-white p-1.5 text-[#141414] transition hover:bg-[#FEF9D7]"
+              className="neu-pill rounded-xl p-1.5 text-[#1E293B] dark:text-[#FFF2F7]"
             >
               <X className="h-5 w-5" />
             </button>
@@ -283,19 +283,19 @@ export function LeaveApplicationBoxModal({
           {/* Step 1: Student Auto-Match + Raw Text Auto-Match */}
           <div className="grid gap-4 lg:grid-cols-12">
             {/* Student Picker (Existing / Portal File) */}
-            <div className="space-y-3 rounded-2xl border-2 border-[#141414] bg-white p-4 shadow-[3px_3px_0_#141414] lg:col-span-7 dark:border-[#FF8EB4]/45 dark:bg-[#190C14]">
+            <div className="neu-card space-y-3 rounded-2xl p-4 lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#141414] dark:text-[#FFF0F6]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#1E293B] dark:text-[#FFF0F6]">
                   1. Auto-Fill From CRM Student
                 </p>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setSourceTab('existing_file')}
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                    className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold transition ${
                       sourceTab === 'existing_file'
-                        ? 'border-[#141414] bg-[#0B1F3A] text-white dark:bg-[#FF8EB4] dark:text-[#141414]'
-                        : 'border-[#141414]/30 bg-white text-[#2E1320] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#E3AFC6]'
+                        ? 'bg-[#0B1F3A] text-white shadow-[3px_3px_8px_rgba(145,160,185,0.45)] dark:bg-[#FF8EB4] dark:text-[#141414]'
+                        : 'neu-pill text-[#475569] dark:text-[#E3AFC6]'
                     }`}
                   >
                     <FolderOpen className="h-3 w-3" />
@@ -304,10 +304,10 @@ export function LeaveApplicationBoxModal({
                   <button
                     type="button"
                     onClick={() => setSourceTab('portal_file')}
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                    className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold transition ${
                       sourceTab === 'portal_file'
-                        ? 'border-[#141414] bg-[#0B1F3A] text-white dark:bg-[#FF8EB4] dark:text-[#141414]'
-                        : 'border-[#141414]/30 bg-white text-[#2E1320] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#E3AFC6]'
+                        ? 'bg-[#0B1F3A] text-white shadow-[3px_3px_8px_rgba(145,160,185,0.45)] dark:bg-[#FF8EB4] dark:text-[#141414]'
+                        : 'neu-pill text-[#475569] dark:text-[#E3AFC6]'
                     }`}
                   >
                     <Globe className="h-3 w-3" />
@@ -318,7 +318,7 @@ export function LeaveApplicationBoxModal({
                     onClick={onRefreshStudents}
                     disabled={refreshingStudents}
                     title="Refresh student list"
-                    className="rounded-lg border border-[#141414]/35 bg-white p-1.5 text-[#141414] hover:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
+                    className="neu-pill rounded-xl p-1.5 text-[#1E293B] dark:text-[#FFF0F6]"
                   >
                     <RefreshCw
                       className={`h-3 w-3 ${refreshingStudents ? 'animate-spin' : ''}`}
@@ -328,10 +328,10 @@ export function LeaveApplicationBoxModal({
               </div>
 
               {selectedStudent ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-[#141414] bg-emerald-100 px-3.5 py-2.5 dark:border-emerald-500/40 dark:bg-emerald-950/35">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300/70 bg-emerald-100/90 px-3.5 py-2.5 dark:border-emerald-500/40 dark:bg-emerald-950/35">
                   <div className="flex items-center gap-2.5">
                     {loadingStudentDetail ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-[#141414]" />
+                      <Loader2 className="h-4 w-4 animate-spin text-[#1E293B]" />
                     ) : (
                       <UserCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
                     )}
@@ -350,7 +350,7 @@ export function LeaveApplicationBoxModal({
                   <button
                     type="button"
                     onClick={() => setSelectedStudent(null)}
-                    className="rounded-lg border border-[#141414] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#141414] hover:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
+                    className="neu-pill rounded-xl px-2.5 py-1 text-[11px] font-semibold text-[#1E293B] dark:text-[#FFF0F6]"
                   >
                     Switch Student
                   </button>
@@ -358,18 +358,18 @@ export function LeaveApplicationBoxModal({
               ) : (
                 <>
                   <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#2E1320]" />
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#475569] dark:text-[#E3AFC6]" />
                     <input
                       type="text"
                       value={studentQuery}
                       onChange={(e) => setStudentQuery(e.target.value)}
                       placeholder="Search student by name, passport, or university..."
-                      className="w-full rounded-lg border border-[#141414]/30 bg-white py-1.5 pl-8 pr-3 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
+                      className="neu-inset w-full rounded-xl py-1.5 pl-8 pr-3 text-xs text-[#1E293B] outline-none dark:text-[#FFF0F6]"
                     />
                   </div>
                   <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
                     {displayedStudents.length === 0 ? (
-                      <p className="py-4 text-center text-xs text-[#2E1320] dark:text-[#E3AFC6]">
+                      <p className="py-4 text-center text-xs text-[#475569] dark:text-[#E3AFC6]">
                         No matching students found. You can still paste text on the right or type manually.
                       </p>
                     ) : (
@@ -378,18 +378,18 @@ export function LeaveApplicationBoxModal({
                           key={s.id}
                           type="button"
                           onClick={() => void handleSelectStudent(s)}
-                          className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#141414]/25 bg-white px-3 py-2 text-left transition hover:border-[#141414] hover:bg-[#FEF9D7] dark:border-white/10 dark:bg-[#2A1421]"
+                          className="neu-pill flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition"
                         >
                           <div className="min-w-0">
-                            <p className="truncate text-xs font-bold text-[#141414] dark:text-[#FFF0F6]">
+                            <p className="truncate text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
                               {s.fullName}
                             </p>
-                            <p className="truncate text-[10px] text-[#2E1320] dark:text-[#E3AFC6]">
+                            <p className="truncate text-[10px] text-[#475569] dark:text-[#E3AFC6]">
                               {s.passportNumber || 'No Passport'} •{' '}
                               {s.primaryApplication?.universityName || 'Unassigned University'}
                             </p>
                           </div>
-                          <span className="shrink-0 rounded bg-[#0B1F3A] px-2 py-0.5 text-[10px] font-bold text-white dark:bg-[#EFE94E] dark:text-[#141414]">
+                          <span className="shrink-0 rounded-lg bg-[#0B1F3A] px-2 py-0.5 text-[10px] font-bold text-white dark:bg-[#EFE94E] dark:text-[#141414]">
                             Select
                           </span>
                         </button>
@@ -401,12 +401,12 @@ export function LeaveApplicationBoxModal({
             </div>
 
             {/* Raw Pasted Text Auto-Match */}
-            <div className="flex flex-col justify-between space-y-2.5 rounded-2xl border-2 border-[#141414] bg-white p-4 shadow-[3px_3px_0_#141414] lg:col-span-5 dark:border-[#FF8EB4]/45 dark:bg-[#190C14]">
+            <div className="neu-card flex flex-col justify-between space-y-2.5 rounded-2xl p-4 lg:col-span-5">
               <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-[#141414] dark:text-[#FFF0F6]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#1E293B] dark:text-[#FFF0F6]">
                   2. Paste Raw Text (Optional Auto-Match)
                 </p>
-                <p className="mt-0.5 text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
+                <p className="mt-0.5 text-[11px] text-[#475569] dark:text-[#E3AFC6]">
                   Paste WhatsApp/email leave message or student notes to auto-fill dates, leave type, and reason.
                 </p>
               </div>
@@ -415,13 +415,13 @@ export function LeaveApplicationBoxModal({
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 placeholder="e.g. From: 2026-12-01 to 2026-12-05, Sick Leave due to high fever and medical checkup. To: Academic Dean..."
-                className="w-full rounded-lg border border-[#141414]/30 bg-white p-2.5 text-xs text-[#141414] outline-none focus:border-[#141414] focus:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
+                className="neu-inset w-full rounded-xl p-2.5 text-xs text-[#1E293B] outline-none dark:text-[#FFF0F6]"
               />
               <button
                 type="button"
                 onClick={() => void handleAutoMatchRawText()}
                 disabled={parsingText || !rawText.trim()}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#141414] bg-[#EFE94E] px-3 py-2 text-xs font-bold text-[#141414] transition hover:bg-[#e5df38] disabled:opacity-50"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/70 bg-[#EFE94E] px-3 py-2 text-xs font-bold text-[#141414] shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:bg-[#e5df38] disabled:opacity-50"
               >
                 {parsingText ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -434,7 +434,7 @@ export function LeaveApplicationBoxModal({
           </div>
 
           {/* Coverage Summary Bar (Rule 4: Filled vs Missing Summary + Mapped Count) */}
-          <div className="space-y-2.5 rounded-2xl border-2 border-[#141414] bg-white p-4 shadow-[3px_3px_0_#141414] dark:border-[#FF8EB4]/45 dark:bg-[#190C14]">
+          <div className="neu-card space-y-2.5 rounded-2xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-400">
                 <CheckCircle2 className="h-4 w-4" />
@@ -443,13 +443,13 @@ export function LeaveApplicationBoxModal({
                 </span>
               </div>
               {coverage.missingFields.length > 0 ? (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414] bg-[#F5EE9D] px-2.5 py-1 text-xs font-bold text-[#141414] dark:bg-[#3A2210] dark:text-[#EFE94E]">
-                  <AlertCircle className="h-3.5 w-3.5 text-[#141414] dark:text-[#EFE94E]" />
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/70 bg-[#F5EE9D]/85 px-2.5 py-1 text-xs font-bold text-[#1E293B] dark:border-amber-500/30 dark:bg-[#3A2210] dark:text-[#EFE94E]">
+                  <AlertCircle className="h-3.5 w-3.5 text-[#1E293B] dark:text-[#EFE94E]" />
                   {coverage.missingFields.length} Missing Field
                   {coverage.missingFields.length === 1 ? '' : 's'}
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414]/35 bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300">
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300/70 bg-emerald-100/90 px-2.5 py-1 text-xs font-bold text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/50 dark:text-emerald-300">
                   <FileCheck2 className="h-3.5 w-3.5" />
                   100% Complete — Ready to Export
                 </span>
@@ -461,20 +461,20 @@ export function LeaveApplicationBoxModal({
               {coverage.filledFields.map((f) => (
                 <span
                   key={f.key}
-                  className="rounded-md border border-[#141414]/20 bg-white px-2 py-0.5 font-semibold text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
+                  className="rounded-lg border border-emerald-200/80 bg-white/85 px-2 py-0.5 font-semibold text-emerald-900 dark:border-emerald-500/25 dark:bg-emerald-950/50 dark:text-emerald-200"
                 >
                   {f.label}
                 </span>
               ))}
               {coverage.missingFields.length > 0 && (
                 <>
-                  <span className="ml-2 font-semibold text-[#141414] dark:text-[#FF8EB4]">
+                  <span className="ml-2 font-semibold text-[#1E293B] dark:text-[#FF8EB4]">
                     Missing:
                   </span>
                   {coverage.missingFields.map((f) => (
                     <span
                       key={f.key}
-                      className="rounded-md border border-[#141414]/40 bg-[#F5EE9D] px-2 py-0.5 font-bold text-[#141414] dark:bg-[#3A2210] dark:text-[#EFE94E]"
+                      className="rounded-lg border border-amber-300/70 bg-[#F5EE9D]/85 px-2 py-0.5 font-bold text-[#1E293B] dark:border-amber-500/30 dark:bg-[#3A2210] dark:text-[#EFE94E]"
                     >
                       {f.label}
                     </span>
@@ -485,8 +485,8 @@ export function LeaveApplicationBoxModal({
           </div>
 
           {/* Leave Type Checkboxes */}
-          <div className="rounded-2xl border-2 border-[#141414] bg-white p-4 shadow-[3px_3px_0_#141414] dark:border-[#FF8EB4]/45 dark:bg-[#190C14]">
-            <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[#141414] dark:text-[#FFF0F6]">
+          <div className="neu-card rounded-2xl p-4">
+            <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[#1E293B] dark:text-[#FFF0F6]">
               Leave Category (Checkbox Selection)
             </p>
             <div className="flex flex-wrap gap-2">
@@ -497,17 +497,17 @@ export function LeaveApplicationBoxModal({
                     key={opt}
                     type="button"
                     onClick={() => updateField('leaveType', opt)}
-                    className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
                       checked
-                        ? 'border-[#141414] bg-[#0B1F3A] text-white dark:border-[#EFE94E] dark:bg-[#FF8EB4] dark:text-[#141414]'
-                        : 'border-[#141414]/30 bg-white text-[#141414] hover:border-[#141414] hover:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]'
+                        ? 'bg-[#0B1F3A] text-white shadow-[3px_3px_8px_rgba(145,160,185,0.45)] dark:bg-[#FF8EB4] dark:text-[#141414]'
+                        : 'neu-pill text-[#1E293B] dark:text-[#FFF0F6]'
                     }`}
                   >
                     <span
                       className={`flex h-4 w-4 items-center justify-center rounded border ${
                         checked
                           ? 'border-white/50 bg-white/20'
-                          : 'border-[#141414]/35 dark:border-white/25'
+                          : 'border-slate-400/50 dark:border-white/25'
                       }`}
                     >
                       {checked && <Check className="h-3 w-3" />}
@@ -704,7 +704,7 @@ export function LeaveApplicationBoxModal({
 
           {/* Toggleable Formatted Document Preview */}
           {showPreview && (
-            <div className="rounded-2xl border-2 border-[#141414] bg-white p-6 text-[#141414] shadow-[3px_3px_0_#141414] dark:border-[#FF8EB4]/45 dark:bg-[#190C14] dark:text-[#FFF0F6]">
+            <div className="neu-card rounded-2xl p-6 text-[#1E293B] dark:text-[#FFF0F6]">
               <div className="border-b-2 border-[#FF8EB4] pb-3 text-center">
                 <h3 className="font-serif-display text-lg font-bold tracking-wide">
                   LEAVE APPLICATION FORM
@@ -724,9 +724,9 @@ export function LeaveApplicationBoxModal({
                 </p>
               </div>
 
-              <div className="mt-4 overflow-x-auto rounded-lg border border-[#141414]/25 dark:border-white/15">
+              <div className="mt-4 overflow-x-auto rounded-xl border border-slate-300/70 dark:border-white/15">
                 <table className="w-full text-left text-xs">
-                  <tbody className="divide-y divide-[#141414]/15 dark:divide-white/10">
+                  <tbody className="divide-y divide-slate-200/80 dark:divide-white/10">
                     <tr>
                       <td className="bg-slate-50 px-3 py-1.5 font-bold dark:bg-white/5">
                         Applicant Name
@@ -781,25 +781,25 @@ export function LeaveApplicationBoxModal({
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-[#141414]/20 bg-white px-6 py-4 dark:border-[#FF8EB4]/35 dark:bg-[#190C14]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-300/60 px-6 py-4 dark:border-[#FF8EB4]/35">
           <button
             type="button"
             onClick={() => setShowPreview((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#141414] bg-white px-3.5 py-2 text-xs font-semibold text-[#141414] transition hover:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#FFF0F6]"
+            className="neu-pill inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-[#1E293B] dark:text-[#FFF0F6]"
           >
-            <Eye className="h-3.5 w-3.5 text-[#141414]" />
+            <Eye className="h-3.5 w-3.5" />
             <span>{showPreview ? 'Hide Document Preview' : 'Preview Leave Layout'}</span>
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center rounded-xl border border-[#141414] bg-white p-1 dark:border-white/15 dark:bg-[#2A1421]">
+            <div className="neu-tray inline-flex items-center rounded-xl p-1">
               <button
                 type="button"
                 onClick={() => setDownloadFormat('docx')}
                 className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
                   downloadFormat === 'docx'
-                    ? 'bg-[#0B1F3A] text-white dark:bg-[#FF8EB4] dark:text-[#141414]'
-                    : 'text-[#2E1320] hover:text-[#141414] dark:text-[#E3AFC6]'
+                    ? 'neu-pill text-[#2563EB] dark:text-[#EFE94E]'
+                    : 'text-[#475569] hover:text-[#1E293B] dark:text-[#E3AFC6]'
                 }`}
               >
                 Word (.docx)
@@ -809,8 +809,8 @@ export function LeaveApplicationBoxModal({
                 onClick={() => setDownloadFormat('pdf')}
                 className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
                   downloadFormat === 'pdf'
-                    ? 'bg-[#0B1F3A] text-white dark:bg-[#FF8EB4] dark:text-[#141414]'
-                    : 'text-[#2E1320] hover:text-[#141414] dark:text-[#E3AFC6]'
+                    ? 'neu-pill text-[#2563EB] dark:text-[#EFE94E]'
+                    : 'text-[#475569] hover:text-[#1E293B] dark:text-[#E3AFC6]'
                 }`}
               >
                 PDF
@@ -820,7 +820,7 @@ export function LeaveApplicationBoxModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-[#141414] bg-white px-4 py-2.5 text-xs font-semibold text-[#141414] hover:bg-[#FEF9D7] dark:border-white/15 dark:bg-[#2A1421] dark:text-[#E3AFC6]"
+              className="neu-pill rounded-xl px-4 py-2.5 text-xs font-semibold text-[#1E293B] dark:text-[#E3AFC6]"
             >
               Close
             </button>
@@ -829,7 +829,7 @@ export function LeaveApplicationBoxModal({
               type="button"
               disabled={downloading}
               onClick={() => void handleDownload()}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#141414] bg-[#0B1F3A] px-5 py-2.5 text-xs font-bold text-white shadow-[2px_2px_0_#141414] transition hover:bg-[#16345d] disabled:opacity-50 dark:bg-[#EFE94E] dark:text-[#141414] dark:hover:bg-[#e5df38]"
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/60 bg-[#0B1F3A] px-5 py-2.5 text-xs font-bold text-white shadow-[4px_4px_10px_rgba(145,160,185,0.48)] transition hover:bg-[#16345d] disabled:opacity-50 dark:border-white/15 dark:bg-[#EFE94E] dark:text-[#141414] dark:hover:bg-[#e5df38]"
             >
               {downloading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

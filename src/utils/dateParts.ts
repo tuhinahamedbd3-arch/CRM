@@ -6,8 +6,15 @@ export interface SplitDateParts {
   day: string;
 }
 
+export function toAsciiDigits(raw: string): string {
+  return raw
+    .replace(/[০-৯]/g, (ch) => String(ch.charCodeAt(0) - 0x09e6))
+    .replace(/[٠-٩]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0));
+}
+
 export function parseIsoDateParts(raw?: string | null): SplitDateParts {
-  const clean = (raw || '').trim();
+  const clean = toAsciiDigits((raw || '').trim());
   if (!clean) return { year: '', month: '', day: '' };
 
   // Canonical YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD
@@ -17,6 +24,34 @@ export function parseIsoDateParts(raw?: string | null): SplitDateParts {
       year: ymd[1],
       month: ymd[2].padStart(2, '0'),
       day: ymd[3] ? ymd[3].padStart(2, '0') : '',
+    };
+  }
+
+  // Empty-year partial strings emitted by formatIsoDateFromParts (e.g. "--02-21", "-02")
+  const noYearFull = clean.match(/^--(\d{1,2})-(\d{1,2})$/);
+  if (noYearFull) {
+    return {
+      year: '',
+      month: noYearFull[1],
+      day: noYearFull[2],
+    };
+  }
+  const noYearMonth = clean.match(/^-(\d{1,2})$/);
+  if (noYearMonth) {
+    return { year: '', month: noYearMonth[1], day: '' };
+  }
+  const noYearDay = clean.match(/^--(\d{1,2})$/);
+  if (noYearDay) {
+    return { year: '', month: '', day: noYearDay[1] };
+  }
+
+  // Partial YYYY-MM-DD while typing/customizing year (e.g. "202-02-21" or "2024--21")
+  const partialYmd = clean.match(/^(\d{0,4})-(\d{0,2})(?:-(\d{0,2}))?$/);
+  if (partialYmd && (partialYmd[1] || partialYmd[2] || partialYmd[3])) {
+    return {
+      year: partialYmd[1] || '',
+      month: partialYmd[2] || '',
+      day: partialYmd[3] || '',
     };
   }
 
@@ -50,8 +85,8 @@ export function parseIsoDateParts(raw?: string | null): SplitDateParts {
     };
   }
 
-  // Year only YYYY
-  const yearOnly = clean.match(/^(\d{4})$/);
+  // Partial or complete Year only (1-4 digits)
+  const yearOnly = clean.match(/^(\d{1,4})$/);
   if (yearOnly) {
     return { year: yearOnly[1], month: '', day: '' };
   }
@@ -65,9 +100,9 @@ export function formatIsoDateFromParts(
   day: string,
   pad = true
 ): string {
-  const y = year.replace(/\D/g, '').slice(0, 4);
-  const mRaw = month.replace(/\D/g, '').slice(0, 2);
-  const dRaw = day.replace(/\D/g, '').slice(0, 2);
+  const y = toAsciiDigits(year).replace(/\D/g, '').slice(0, 4);
+  const mRaw = toAsciiDigits(month).replace(/\D/g, '').slice(0, 2);
+  const dRaw = toAsciiDigits(day).replace(/\D/g, '').slice(0, 2);
 
   if (!y && !mRaw && !dRaw) return '';
 
@@ -76,9 +111,11 @@ export function formatIsoDateFromParts(
 
   if (y && m && d) return `${y}-${m}-${d}`;
   if (y && m) return `${y}-${m}`;
+  if (y && d) return `${y}--${d}`;
   if (y) return y;
   if (m && d) return `--${m}-${d}`;
-  return [y, m, d].filter(Boolean).join('-');
+  if (m) return `-${m}`;
+  return `--${d}`;
 }
 
 export function parseStudyDurationParts(raw?: string | null): {
