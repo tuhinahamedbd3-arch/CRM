@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import {
+  BriefcaseBusiness,
   FilePenLine,
   FolderCog,
   LayoutDashboard,
@@ -15,6 +16,7 @@ export type WorkspaceNavTab =
   | 'students'
   | 'offline-forms'
   | 'file-rename-guet'
+  | 'portfolio'
   | 'settings';
 
 export interface WorkspaceNavItem {
@@ -28,7 +30,8 @@ export const WORKSPACE_NAV_ITEMS: WorkspaceNavItem[] = [
   { id: 'scan', label: 'Scan File', icon: ScanLine },
   { id: 'students', label: 'Students', icon: Users },
   { id: 'offline-forms', label: 'Offline Form', icon: FilePenLine },
-  { id: 'file-rename-guet', label: 'File Rename (GUET)', icon: FolderCog },
+  { id: 'file-rename-guet', label: 'File Rename', icon: FolderCog },
+  { id: 'portfolio', label: 'Portfolio', icon: BriefcaseBusiness },
   { id: 'settings', label: 'Control Panel', icon: SlidersHorizontal },
 ];
 

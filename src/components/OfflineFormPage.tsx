@@ -17,23 +17,28 @@ import {
   Loader2,
   MessageSquareText,
   Pencil,
+  PenTool,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
+  Star,
   Trash2,
   Upload,
   UserCheck,
   X,
 } from 'lucide-react';
+import { SignaturePadModal } from './SignaturePadModal';
+import { OfflineFormReviewModal } from './OfflineFormReviewModal';
 import { useAuth } from '../lib/authContext';
 import {
   convertFilledBundleBlobToWord,
   renderPdfBytesToPreviewImages,
 } from '../utils/pdfToDocx';
 import { downloadCrmExtensionZip } from '../utils/portalUrl';
+import { parseDownloadFilenameFromContentDisposition } from '../utils/guetFileRename';
 import {
   DEFAULT_CRM_CONTROL_CONFIG,
   type ApplicationStatus,
@@ -49,6 +54,9 @@ import {
 
 interface OfflineFormPageProps {
   onNotify: (text: string, tone?: 'success' | 'error' | 'info') => void;
+  mode?: 'viewer' | 'manage';
+  refreshKey?: number;
+  onLibraryChanged?: () => void;
 }
 
 interface BundleFieldDescriptor {
@@ -109,8 +117,15 @@ const STATUS_BADGE: Record<ApplicationStatus, string> = {
   Rejected: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200',
 };
 
-export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
-  const { apiFetch, getFreshToken } = useAuth();
+export function OfflineFormPage({
+  onNotify,
+  mode = 'viewer',
+  refreshKey = 0,
+  onLibraryChanged,
+}: OfflineFormPageProps) {
+  const { apiFetch, getFreshToken, staffUser } = useAuth();
+  const isAdmin = staffUser?.role === 'admin';
+  const isManageMode = mode === 'manage';
 
   // Library & Reference Data
   const [forms, setForms] = useState<OfflineFormTemplate[]>([]);
@@ -132,6 +147,12 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
   const [savedRules, setSavedRules] = useState<OfflineRuleConfigItem[]>(
     DEFAULT_CRM_CONTROL_CONFIG.offlineFormRules
   );
+  const [enableSignaturePad, setEnableSignaturePad] = useState<boolean>(
+    Boolean(DEFAULT_CRM_CONTROL_CONFIG.enableOfflineSignaturePad)
+  );
+  const [offlineFormRatings, setOfflineFormRatings] = useState<Record<string, number>>(
+    () => ({ ...(DEFAULT_CRM_CONTROL_CONFIG.offlineFormRatings || {}) })
+  );
   const [trashCount, setTrashCount] = useState(0);
   const [showTrashModal, setShowTrashModal] = useState(false);
   const [trashForms, setTrashForms] = useState<TrashOfflineFormItem[]>([]);
@@ -152,6 +173,11 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
   const [dragOverUpload, setDragOverUpload] = useState(false);
   const [uploadProgressText, setUploadProgressText] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [reviewFormTarget, setReviewFormTarget] = useState<{
+    id: number;
+    formTitle: string;
+    universityName: string;
+  } | null>(null);
 
   // Inline Quick Add University / Major inside Upload Drawer
   const [showQuickAddUni, setShowQuickAddUni] = useState(false);
@@ -180,6 +206,11 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
   const [hasStudentPhoto, setHasStudentPhoto] = useState(false);
   const [uploadedPhotoBase64, setUploadedPhotoBase64] = useState('');
   const [uploadedPhotoName, setUploadedPhotoName] = useState('');
+  const [applicantSigBase64, setApplicantSigBase64] = useState('');
+  const [applicantSigName, setApplicantSigName] = useState('');
+  const [sponsorSigBase64, setSponsorSigBase64] = useState('');
+  const [sponsorSigName, setSponsorSigName] = useState('');
+  const [sigPadTarget, setSigPadTarget] = useState<'applicant' | 'sponsor' | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [reAnalyzingForms, setReAnalyzingForms] = useState(false);
   const [downloadFormat, setDownloadFormat] = useState<'docx' | 'pdf'>('docx');
@@ -255,12 +286,55 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       if (cfgResp?.config?.offlineFormRules?.length) {
         setSavedRules(cfgResp.config.offlineFormRules);
       }
+      if (typeof cfgResp?.config?.enableOfflineSignaturePad === 'boolean') {
+        setEnableSignaturePad(cfgResp.config.enableOfflineSignaturePad);
+      }
+      if (cfgResp?.config?.offlineFormRatings && typeof cfgResp.config.offlineFormRatings === 'object') {
+        setOfflineFormRatings(cfgResp.config.offlineFormRatings);
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to load offline forms.', 'error');
     } finally {
       setLoadingList(false);
     }
   }, [apiFetch, onNotify]);
+
+  useEffect(() => {
+    if (refreshKey > 0) {
+      void loadInitialData();
+    }
+  }, [refreshKey, loadInitialData]);
+
+  useEffect(() => {
+    const onConfigUpdated = (evt: Event) => {
+      const detail = (
+        evt as CustomEvent<{
+          enableOfflineSignaturePad?: boolean;
+          offlineFormRules?: OfflineRuleConfigItem[];
+          offlineFormRatings?: Record<string, number>;
+        }>
+      ).detail;
+      if (!detail) return;
+      if (typeof detail.enableOfflineSignaturePad === 'boolean') {
+        setEnableSignaturePad(detail.enableOfflineSignaturePad);
+        if (!detail.enableOfflineSignaturePad) {
+          setApplicantSigBase64('');
+          setApplicantSigName('');
+          setSponsorSigBase64('');
+          setSponsorSigName('');
+          setSigPadTarget(null);
+        }
+      }
+      if (detail.offlineFormRules?.length) {
+        setSavedRules(detail.offlineFormRules);
+      }
+      if (detail.offlineFormRatings && typeof detail.offlineFormRatings === 'object') {
+        setOfflineFormRatings(detail.offlineFormRatings);
+      }
+    };
+    window.addEventListener('crm-config-updated', onConfigUpdated);
+    return () => window.removeEventListener('crm-config-updated', onConfigUpdated);
+  }, []);
 
   const handleRefreshStudents = useCallback(async () => {
     setRefreshingStudents(true);
@@ -423,6 +497,11 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
     setHasStudentPhoto(false);
     setUploadedPhotoBase64('');
     setUploadedPhotoName('');
+    setApplicantSigBase64('');
+    setApplicantSigName('');
+    setSponsorSigBase64('');
+    setSponsorSigName('');
+    setSigPadTarget(null);
     setShowPortfolioFields(false);
     setConfirmDeleteId(null);
     void handleRefreshStudents();
@@ -436,6 +515,11 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
     setFieldValues({});
     setUploadedPhotoBase64('');
     setUploadedPhotoName('');
+    setApplicantSigBase64('');
+    setApplicantSigName('');
+    setSponsorSigBase64('');
+    setSponsorSigName('');
+    setSigPadTarget(null);
     setConfirmDeleteId(null);
   };
 
@@ -560,6 +644,11 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
     setHasStudentPhoto(false);
     setUploadedPhotoBase64('');
     setUploadedPhotoName('');
+    setApplicantSigBase64('');
+    setApplicantSigName('');
+    setSponsorSigBase64('');
+    setSponsorSigName('');
+    setSigPadTarget(null);
     if (nextSource === 'portal_file') {
       void handleRefreshStudents();
     }
@@ -569,6 +658,11 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
     setSelectedStudent(student);
     setUploadedPhotoBase64('');
     setUploadedPhotoName('');
+    setApplicantSigBase64('');
+    setApplicantSigName('');
+    setSponsorSigBase64('');
+    setSponsorSigName('');
+    setSigPadTarget(null);
     setFieldValues({});
     setShowPortfolioFields(false);
     inspectBundleFields(selectedFormIds, student.id);
@@ -623,6 +717,10 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
           studentId: selectedStudent.id,
           fieldValues,
           photoBase64: uploadedPhotoBase64 || undefined,
+          applicantSignatureBase64:
+            enableSignaturePad && applicantSigBase64 ? applicantSigBase64 : undefined,
+          sponsorSignatureBase64:
+            enableSignaturePad && sponsorSigBase64 ? sponsorSigBase64 : undefined,
           mode: downloadMode,
         }),
       });
@@ -634,7 +732,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
 
       let blob = await resp.blob();
       const disp = resp.headers.get('Content-Disposition') || '';
-      const fnMatch = disp.match(/filename="([^"]+)"/i);
+      const parsedHeaderName = parseDownloadFilenameFromContentDisposition(disp, '');
       const singleForm =
         targetFormIds.length === 1
           ? activeBundle.forms.find((f) => f.id === targetFormIds[0])
@@ -642,12 +740,20 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       const isSingleDocx =
         singleForm?.fileFormat === 'docx' ||
         blob.type.includes('wordprocessingml') ||
-        Boolean(fnMatch?.[1]?.toLowerCase().endsWith('.docx'));
+        parsedHeaderName.toLowerCase().endsWith('.docx');
+      const cleanFormBase = (singleForm?.formTitle || activeBundle.universityName || 'Offline_Form')
+        .replace(/\.(?:docx|pdf|doc|png|jpe?g|webp|zip)$/i, '')
+        .replace(/[\\/:*?"<>|\x00-\x1F]+/g, ' ')
+        .trim();
+      const cleanUniBase = (activeBundle.universityName || 'Offline_Forms')
+        .replace(/\.(?:docx|pdf|doc|png|jpe?g|webp|zip)$/i, '')
+        .replace(/[\\/:*?"<>|\x00-\x1F]+/g, ' ')
+        .trim();
       const fallbackName =
         downloadMode === 'zip' && targetFormIds.length > 1
-          ? `FILLED_${activeBundle.universityName.replace(/\s+/g, '_')}.zip`
-          : `FILLED_${activeBundle.universityName.replace(/\s+/g, '_')}.${isSingleDocx ? 'docx' : 'pdf'}`;
-      let downloadName = fnMatch?.[1] || fallbackName;
+          ? `${cleanUniBase || 'Offline_Forms'}.zip`
+          : `${cleanFormBase || 'Offline_Form'}.${isSingleDocx ? 'docx' : 'pdf'}`;
+      let downloadName = parsedHeaderName || fallbackName;
 
       if (downloadFormat === 'docx' && !isSingleDocx) {
         const converted = await convertFilledBundleBlobToWord(blob, downloadName);
@@ -869,6 +975,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       let lastSavedTitle = '';
       let lastSavedUni = universityName;
 
+      let lastSavedFormId: number | null = null;
       for (let i = 0; i < pendingItems.length; i++) {
         const item = pendingItems[i];
         const fallbackTitle =
@@ -909,6 +1016,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
               lastSavedUni = savedForm.universityName;
             }
             lastSavedTitle = savedForm.formTitle || fallbackTitle;
+            lastSavedFormId = savedForm.id;
             totalMappedSlots += savedSlots.length;
             setForms((prev) => [
               savedForm,
@@ -940,6 +1048,9 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
         }
       }
 
+      if (savedCount > 0) {
+        onLibraryChanged?.();
+      }
       if (savedCount > 0 && failedCount === 0) {
         setUploadOpen(false);
         setUploadQueue([]);
@@ -955,15 +1066,23 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
         if (savedCount === 1) {
           onNotify(
             totalMappedSlots > 0
-              ? `Saved "${lastSavedTitle}" under ${lastSavedUni} (${totalMappedSlots} fields mapped).`
+              ? `Saved "${lastSavedTitle}" under ${lastSavedUni} (${totalMappedSlots} fields mapped). Ekhon Deep Analysis review korun.`
               : `Saved "${lastSavedTitle}" under ${lastSavedUni}.`,
             'success'
           );
         } else {
           onNotify(
-            `Saved ${savedCount} forms under ${lastSavedUni} (${totalMappedSlots} total fields mapped).`,
+            `Uploaded ${savedCount} forms under ${lastSavedUni}. Prothom form-er Deep Analysis review khula hocche.`,
             'success'
           );
+        }
+
+        if (lastSavedFormId && isAdmin) {
+          setReviewFormTarget({
+            id: lastSavedFormId,
+            formTitle: lastSavedTitle,
+            universityName: lastSavedUni || universityName,
+          });
         }
       } else if (savedCount > 0 && failedCount > 0) {
         onNotify(
@@ -1001,6 +1120,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
         }
       }
       onNotify('Moved offline form to 30-day Trash.', 'info');
+      onLibraryChanged?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to move form to Trash.', 'error');
     } finally {
@@ -1031,6 +1151,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       setTrashCount((c) => Math.max(0, c - 1));
       onNotify(`Restored "${item.formTitle}" from Trash.`, 'success');
       void loadInitialData();
+      onLibraryChanged?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to restore offline form.', 'error');
     } finally {
@@ -1127,6 +1248,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
         `Moved ${deletedSet.size} offline form${deletedSet.size === 1 ? '' : 's'} to 30-day Trash.`,
         'info'
       );
+      onLibraryChanged?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to move selected forms to Trash.', 'error');
     } finally {
@@ -1207,6 +1329,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
         `Moved ${formIds.length} offline form${formIds.length === 1 ? '' : 's'} for ${bundle.universityName} to 30-day Trash.`,
         'info'
       );
+      onLibraryChanged?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to move university forms to Trash.', 'error');
     } finally {
@@ -1238,60 +1361,73 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-serif-display text-2xl font-bold text-[#1E293B] sm:text-3xl dark:text-[#FFF0F6]">
-            Offline Application Forms
-          </h1>
+          {isManageMode ? (
+            <>
+              <h2 className="font-serif-display text-lg font-bold text-[#1E293B] dark:text-[#FFF0F6]">
+                Manage University Forms
+              </h2>
+              <p className="text-xs text-[#475569] dark:text-[#E3AFC6]">
+                View saved autofill rules, upload new university packs, edit/delete forms, or restore from Trash.
+              </p>
+            </>
+          ) : (
+            <h1 className="font-serif-display text-2xl font-bold text-[#1E293B] sm:text-3xl dark:text-[#FFF0F6]">
+              Offline Application Forms
+            </h1>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setShowSavedRules((v) => !v)}
-            className="neu-pill inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold text-[#1E293B] transition hover:text-[#2563EB] dark:text-[#F5EE9D]"
-          >
-            <ShieldCheck className="h-4 w-4 text-[#2563EB] dark:text-[#F5EE9D]" />
-            <span>Saved Rules ({savedRules.filter((r) => r.enabled).length})</span>
-            {showSavedRules ? (
-              <ChevronUp className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5" />
-            )}
-          </button>
+        {isManageMode && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setShowSavedRules((v) => !v)}
+              className="neu-pill inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold text-[#1E293B] transition hover:text-[#2563EB] dark:text-[#F5EE9D]"
+            >
+              <ShieldCheck className="h-4 w-4 text-[#2563EB] dark:text-[#F5EE9D]" />
+              <span>Saved Rules ({savedRules.filter((r) => r.enabled).length})</span>
+              {showSavedRules ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => void openOfflineTrashModal()}
-            className="neu-pill inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold text-[#1E293B] transition hover:text-[#991B1B] dark:text-[#FFF0F6] dark:hover:text-[#FDA4AF]"
-          >
-            <Archive className="h-4 w-4" />
-            <span className="tabular-nums">Trash ({trashCount})</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => void openOfflineTrashModal()}
+              className="neu-pill inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold text-[#1E293B] transition hover:text-[#991B1B] dark:text-[#FFF0F6] dark:hover:text-[#FDA4AF]"
+            >
+              <Archive className="h-4 w-4" />
+              <span className="tabular-nums">Trash ({trashCount})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={toggleEditMode}
-            className={`inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-              editMode
-                ? 'border border-white/60 bg-red-600 text-white shadow-[4px_4px_10px_rgba(145,160,185,0.45)] hover:bg-red-700'
-                : 'neu-pill text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]'
-            }`}
-          >
-            {editMode ? <Check className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
-            <span>{editMode ? 'Done' : 'Edit'}</span>
-          </button>
+            <button
+              type="button"
+              onClick={toggleEditMode}
+              className={`inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                editMode
+                  ? 'border border-white/60 bg-red-600 text-white shadow-[4px_4px_10px_rgba(145,160,185,0.45)] hover:bg-red-700'
+                  : 'neu-pill text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]'
+              }`}
+            >
+              {editMode ? <Check className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
+              <span>{editMode ? 'Done' : 'Edit'}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setUploadOpen((v) => !v)}
-            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-white/60 bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:bg-[#1d4ed8] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414] dark:hover:bg-[#ff9ec0]"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Upload University Forms</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setUploadOpen((v) => !v)}
+              className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-white/60 bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:bg-[#1d4ed8] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414] dark:hover:bg-[#ff9ec0]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Upload University Forms</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {showSavedRules && (
+      {isManageMode && showSavedRules && (
         <div className="neu-card rounded-2xl p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -1328,7 +1464,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
         </div>
       )}
 
-      {editMode && (
+      {isManageMode && editMode && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/85 px-4 py-3 text-xs dark:border-red-500/30 dark:bg-red-950/30">
           <div className="flex flex-wrap items-center gap-2.5 text-red-900 dark:text-red-100">
             <Trash2 className="h-4 w-4 text-red-600 dark:text-red-400" />
@@ -1403,7 +1539,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       )}
 
       {/* Upload Form Drawer */}
-      {uploadOpen && (
+      {isManageMode && uploadOpen && (
         <form
           onSubmit={handleUploadSubmit}
           className="neu-card rounded-2xl p-5"
@@ -1867,215 +2003,273 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
       ) : (
         <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
           {universityBundles.map((bundle) => {
-            const isConfirmingBundle = confirmDeleteBundleKey === bundle.groupKey;
+            const isConfirmingBundle = isManageMode && confirmDeleteBundleKey === bundle.groupKey;
             const isDeletingBundle = deletingBundleKey === bundle.groupKey;
             const hasSavedPrompt = bundle.forms.some((f) => Boolean(f.fillPrompt?.trim()));
             const bundleFormIds = bundle.forms.map((f) => f.id);
             const allBundleFormsSelected =
               bundleFormIds.length > 0 &&
               bundleFormIds.every((id) => selectedFormIdsForBulkDelete.includes(id));
+            const keepFlippedOpen = isManageMode && (editMode || isConfirmingBundle);
+            const frontNameLen = bundle.universityName.trim().length;
+            const frontTitleSizeClass =
+              frontNameLen > 46
+                ? 'text-[15px] leading-[1.3]'
+                : frontNameLen > 30
+                  ? 'text-[17px] leading-[1.28]'
+                  : 'text-[19px] leading-[1.25]';
+            const rawRating = offlineFormRatings[bundle.groupKey] ?? 0;
+            const bundleRating =
+              rawRating >= 1 && rawRating <= 5 ? Math.round(rawRating) : 0;
             return (
               <div
                 key={bundle.groupKey}
-                className={`flex flex-col justify-between gap-4 rounded-2xl p-5 ${
-                  editMode && allBundleFormsSelected
-                    ? 'crm-hover-card border border-red-400 bg-red-50/40 shadow-[6px_6px_16px_rgba(145,160,185,0.35)] dark:border-red-400/70 dark:bg-red-950/20'
-                    : 'neu-card crm-hover-card'
-                }`}
+                data-flipped={keepFlippedOpen ? 'true' : undefined}
+                className="offline-flip-card h-full"
               >
-                {/* Clean Top: University Icon + Name + Delete Icon */}
-                <div className="flex items-start justify-between gap-2.5">
-                  <div className="flex min-w-0 items-center gap-3">
-                    {editMode && (
-                      <input
-                        type="checkbox"
-                        checked={allBundleFormsSelected}
-                        onChange={() => toggleBundleBulkSelection(bundle)}
-                        aria-label={`Select all ${bundle.universityName} forms`}
-                        className="h-4 w-4 shrink-0 cursor-pointer rounded accent-red-600"
-                      />
+                <div className="offline-flip-inner">
+                  {/* Front Part: Clean solid royal blue card with optional top-right 5-star rating and centered uppercase white serif university name */}
+                  <div
+                    aria-hidden={keepFlippedOpen}
+                    className="offline-flip-face offline-flip-front relative flex h-full min-h-[170px] w-full items-center justify-center rounded-2xl bg-[#1E5AF0] px-6 py-5 text-center shadow-[0_12px_28px_rgba(30,90,240,0.28)] dark:bg-[#FF8EB4] dark:shadow-[0_12px_28px_rgba(255,142,180,0.22)]"
+                  >
+                    {bundleRating > 0 && (
+                      <div
+                        className="absolute right-4 top-3.5 flex items-center gap-0.5"
+                        title={`Rating: ${bundleRating}/5`}
+                        aria-label={`Rating ${bundleRating} out of 5 stars`}
+                      >
+                        {[1, 2, 3, 4, 5].map((starIdx) => (
+                          <Star
+                            key={starIdx}
+                            className={`h-4 w-4 ${
+                              starIdx <= bundleRating
+                                ? 'fill-[#FACC15] text-[#FACC15] drop-shadow-[0_1px_2px_rgba(0,0,0,0.32)] dark:fill-[#141414] dark:text-[#141414] dark:drop-shadow-none'
+                                : 'fill-transparent text-white/35 dark:text-[#141414]/25'
+                            }`}
+                          />
+                        ))}
+                      </div>
                     )}
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/60 bg-[#2563EB] text-white shadow-[3px_3px_8px_rgba(145,160,185,0.45)] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]">
-                      <Building2 className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <h2 className="font-serif-display text-lg font-bold leading-snug text-[#1E293B] dark:text-[#FFF0F6]">
-                        {bundle.universityName}
-                      </h2>
-                      <p className="mt-0.5 text-[11px] text-[#475569] dark:text-[#E3AFC6]">
-                        {bundle.forms.length} {bundle.forms.length === 1 ? 'form' : 'forms'}
-                        {hasSavedPrompt ? ' • Custom Prompt Saved' : ''}
-                      </p>
-                    </div>
+                    <h2
+                      className={`font-serif-display font-bold uppercase tracking-[0.025em] text-white break-words dark:text-[#141414] ${frontTitleSizeClass}`}
+                    >
+                      {bundle.universityName}
+                    </h2>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmDeleteBundleKey((prev) =>
-                        prev === bundle.groupKey ? null : bundle.groupKey
-                      )
-                    }
-                    title={`Delete ${bundle.universityName} forms`}
-                    aria-label={`Delete ${bundle.universityName}`}
-                    className={`shrink-0 cursor-pointer rounded-lg p-1.5 transition ${
-                      editMode
-                        ? 'bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-400'
-                        : 'text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400'
+                  {/* Back Part: Existing white card with icon, university details, View and Fill Now buttons */}
+                  <div
+                    className={`offline-flip-face offline-flip-back flex h-full min-h-[170px] flex-col justify-between gap-4 rounded-2xl p-5 ${
+                      editMode && allBundleFormsSelected
+                        ? 'border border-red-400 bg-red-50/40 shadow-[6px_6px_16px_rgba(145,160,185,0.35)] dark:border-red-400/70 dark:bg-red-950/20'
+                        : 'neu-card'
                     }`}
                   >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
+                    {/* Clean Top: University Icon + Name + Delete Icon */}
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex min-w-0 items-center gap-3">
+                        {editMode && (
+                          <input
+                            type="checkbox"
+                            checked={allBundleFormsSelected}
+                            onChange={() => toggleBundleBulkSelection(bundle)}
+                            aria-label={`Select all ${bundle.universityName} forms`}
+                            className="h-4 w-4 shrink-0 cursor-pointer rounded accent-red-600"
+                          />
+                        )}
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/60 bg-[#2563EB] text-white shadow-[3px_3px_8px_rgba(145,160,185,0.45)] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]">
+                          <Building2 className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <h2 className="font-serif-display text-lg font-bold leading-snug text-[#1E293B] dark:text-[#FFF0F6]">
+                            {bundle.universityName}
+                          </h2>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-[#475569] dark:text-[#E3AFC6]">
+                            <span>
+                              {bundle.forms.length} {bundle.forms.length === 1 ? 'form' : 'forms'}
+                            </span>
+                            {bundleRating > 0 && (
+                              <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600 dark:text-[#FACC15]">
+                                • <Star className="h-3 w-3 fill-current" /> {bundleRating}/5
+                              </span>
+                            )}
+                            {isManageMode && hasSavedPrompt ? '• Custom Prompt Saved' : ''}
+                          </p>
+                        </div>
+                      </div>
 
-                {editMode && (
-                  <div className="space-y-1.5 border-t border-[#CBD5E1]/70 pt-3 dark:border-white/10">
-                    {bundle.forms.map((f, fIdx) => {
-                      const isFormSelected = selectedFormIdsForBulkDelete.includes(f.id);
-                      const isConfirmingSingle = confirmDeleteId === f.id;
-                      const isDeletingSingle = deletingSingleFormId === f.id;
-                      return (
-                        <div
-                          key={f.id}
-                          className="neu-inset flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+                      {isManageMode && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmDeleteBundleKey((prev) =>
+                              prev === bundle.groupKey ? null : bundle.groupKey
+                            )
+                          }
+                          title={`Delete ${bundle.universityName} forms`}
+                          aria-label={`Delete ${bundle.universityName}`}
+                          className={`shrink-0 cursor-pointer rounded-lg p-1.5 transition ${
+                            editMode
+                              ? 'bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-400'
+                              : 'text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400'
+                          }`}
                         >
-                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={isFormSelected}
-                              onChange={() => toggleFormBulkSelection(f.id)}
-                              className="h-3.5 w-3.5 shrink-0 rounded accent-red-600"
-                            />
-                            <span className="truncate font-medium text-[#1E293B] dark:text-[#FFF0F6]">
-                              {fIdx + 1}. {f.formTitle}
-                            </span>
-                            <span className="shrink-0 text-[10px] uppercase text-[#475569] dark:text-[#E3AFC6]">
-                              {f.fileFormat}
-                            </span>
-                          </label>
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openPreviewModal(bundle, f.id)}
-                              title={`View ${f.formTitle}`}
-                              className="neu-pill inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold text-[#1E293B] hover:text-[#2563EB] dark:text-[#F5EE9D]"
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {isManageMode && editMode && (
+                      <div className="space-y-1.5 border-t border-[#CBD5E1]/70 pt-3 dark:border-white/10">
+                        {bundle.forms.map((f, fIdx) => {
+                          const isFormSelected = selectedFormIdsForBulkDelete.includes(f.id);
+                          const isConfirmingSingle = confirmDeleteId === f.id;
+                          const isDeletingSingle = deletingSingleFormId === f.id;
+                          return (
+                            <div
+                              key={f.id}
+                              className="neu-inset flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs"
                             >
-                              <Eye className="h-3 w-3" />
-                              <span>View</span>
-                            </button>
-                            {isConfirmingSingle ? (
+                              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={isFormSelected}
+                                  onChange={() => toggleFormBulkSelection(f.id)}
+                                  className="h-3.5 w-3.5 shrink-0 rounded accent-red-600"
+                                />
+                                <span className="truncate font-medium text-[#1E293B] dark:text-[#FFF0F6]">
+                                  {fIdx + 1}. {f.formTitle}
+                                </span>
+                                <span className="shrink-0 text-[10px] uppercase text-[#475569] dark:text-[#E3AFC6]">
+                                  {f.fileFormat}
+                                </span>
+                              </label>
                               <div className="flex shrink-0 items-center gap-1">
                                 <button
                                   type="button"
-                                  disabled={isDeletingSingle}
-                                  onClick={() => void handleDeleteTemplate(f.id)}
-                                  className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                                  onClick={() => openPreviewModal(bundle, f.id)}
+                                  title={`View ${f.formTitle}`}
+                                  className="neu-pill inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold text-[#1E293B] hover:text-[#2563EB] dark:text-[#F5EE9D]"
                                 >
-                                  {isDeletingSingle ? '...' : 'Delete'}
+                                  <Eye className="h-3 w-3" />
+                                  <span>View</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  disabled={isDeletingSingle}
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="px-1 text-[10px] font-semibold text-slate-500 dark:text-slate-300"
-                                >
-                                  No
-                                </button>
+                                {isConfirmingSingle ? (
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={isDeletingSingle}
+                                      onClick={() => void handleDeleteTemplate(f.id)}
+                                      className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                                    >
+                                      {isDeletingSingle ? '...' : 'Delete'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isDeletingSingle}
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      className="px-1 text-[10px] font-semibold text-slate-500 dark:text-slate-300"
+                                    >
+                                      No
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(f.id)}
+                                    title={`Delete ${f.formTitle}`}
+                                    className="shrink-0 rounded p-1 text-red-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
                               </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(f.id)}
-                                title={`Delete ${f.formTitle}`}
-                                className="shrink-0 rounded p-1 text-red-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
-                {isConfirmingBundle ? (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50/90 px-3 py-2.5 dark:border-red-500/30 dark:bg-red-950/35">
-                    <span className="text-xs font-semibold text-red-800 dark:text-red-200">
-                      Delete {bundle.forms.length} form{bundle.forms.length === 1 ? '' : 's'}?
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={isDeletingBundle}
-                        onClick={() => void handleDeleteUniversityBundle(bundle)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-red-700 disabled:opacity-50"
-                      >
-                        {isDeletingBundle ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-3 w-3" />
-                        )}
-                        <span>Delete</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isDeletingBundle}
-                        onClick={() => setConfirmDeleteBundleKey(null)}
-                        className="neu-pill rounded-lg px-2.5 py-1 text-xs font-semibold text-[#1E293B] dark:text-slate-200"
-                      >
-                        Cancel
-                      </button>
-                    </div>
+                    {isConfirmingBundle ? (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50/90 px-3 py-2.5 dark:border-red-500/30 dark:bg-red-950/35">
+                        <span className="text-xs font-semibold text-red-800 dark:text-red-200">
+                          Delete {bundle.forms.length} form{bundle.forms.length === 1 ? '' : 's'}?
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isDeletingBundle}
+                            onClick={() => void handleDeleteUniversityBundle(bundle)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-red-700 disabled:opacity-50"
+                          >
+                            {isDeletingBundle ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3 w-3" />
+                            )}
+                            <span>Delete</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeletingBundle}
+                            onClick={() => setConfirmDeleteBundleKey(null)}
+                            className="neu-pill rounded-lg px-2.5 py-1 text-xs font-semibold text-[#1E293B] dark:text-slate-200"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : editMode ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openPreviewModal(bundle)}
+                          className="neu-pill inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>View</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openFillModal(bundle)}
+                          className="inline-flex flex-1 min-h-[40px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/60 bg-[#2563EB] px-3 py-2 text-xs font-bold text-white shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:bg-[#1d4ed8] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-white dark:text-[#141414]" />
+                          <span>Fill Now</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteBundleKey(bundle.groupKey)}
+                          className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-950/35 dark:text-red-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Delete All</span>
+                        </button>
+                      </div>
+                    ) : (
+                      /* Clean Bottom: Instant View + Fill Now Buttons */
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => openPreviewModal(bundle)}
+                          className="neu-pill inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-[#1E293B] transition hover:text-[#2563EB] dark:text-[#FFF0F6]"
+                        >
+                          <Eye className="h-4 w-4" />
+                          <span>View</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openFillModal(bundle)}
+                          className="inline-flex flex-1 min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/60 bg-[#2563EB] px-4 py-2.5 text-sm font-bold text-white shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:bg-[#1d4ed8] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414] dark:hover:bg-[#ff9ec0]"
+                        >
+                          <Sparkles className="h-4 w-4 text-white dark:text-[#141414]" />
+                          <span>Fill Now</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
-                ) : editMode ? (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openPreviewModal(bundle)}
-                      className="neu-pill inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>View</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openFillModal(bundle)}
-                      className="inline-flex flex-1 min-h-[40px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/60 bg-[#2563EB] px-3 py-2 text-xs font-bold text-white shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:bg-[#1d4ed8] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-white dark:text-[#141414]" />
-                      <span>Fill Now</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteBundleKey(bundle.groupKey)}
-                      className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-950/35 dark:text-red-300"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Delete All</span>
-                    </button>
-                  </div>
-                ) : (
-                  /* Clean Bottom: Instant View + Fill Now Buttons */
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => openPreviewModal(bundle)}
-                      className="neu-pill inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-[#1E293B] transition hover:text-[#2563EB] dark:text-[#FFF0F6]"
-                    >
-                      <Eye className="h-4 w-4" />
-                      <span>View</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openFillModal(bundle)}
-                      className="inline-flex flex-1 min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/60 bg-[#2563EB] px-4 py-2.5 text-sm font-bold text-white shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:bg-[#1d4ed8] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414] dark:hover:bg-[#ff9ec0]"
-                    >
-                      <Sparkles className="h-4 w-4 text-white dark:text-[#141414]" />
-                      <span>Fill Now</span>
-                    </button>
-                  </div>
-                )}
+                </div>
               </div>
             );
           })}
@@ -2119,19 +2313,42 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                   <p className="text-xs font-bold uppercase tracking-wider text-[#334155] dark:text-[#E3AFC6]">
                     Forms to Fill ({selectedFormIds.length} of {activeBundle.forms.length} selected)
                   </p>
-                  <button
-                    type="button"
-                    onClick={handleReAnalyzeSelectedForms}
-                    disabled={reAnalyzingForms || selectedFormIds.length === 0}
-                    className="neu-pill inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold text-[#1E293B] transition hover:text-[#2563EB] disabled:opacity-50 dark:text-[#F5EE9D]"
-                  >
-                    {reAnalyzingForms ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-3.5 w-3.5" />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isAdmin && selectedFormIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = activeBundle.forms.find(
+                            (f) => f.id === selectedFormIds[0]
+                          );
+                          if (target) {
+                            setReviewFormTarget({
+                              id: target.id,
+                              formTitle: target.formTitle,
+                              universityName: target.universityName,
+                            });
+                          }
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/10 px-2.5 py-1 text-[11px] font-bold text-[#2563EB] transition hover:bg-[#2563EB]/15 dark:border-[#FF8EB4]/30 dark:bg-[#FF8EB4]/15 dark:text-[#FF8EB4]"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>Deep Review</span>
+                      </button>
                     )}
-                    <span>{reAnalyzingForms ? 'Analyzing Form...' : 'Re-Analyze Form'}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleReAnalyzeSelectedForms}
+                      disabled={reAnalyzingForms || selectedFormIds.length === 0}
+                      className="neu-pill inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold text-[#1E293B] transition hover:text-[#2563EB] disabled:opacity-50 dark:text-[#F5EE9D]"
+                    >
+                      {reAnalyzingForms ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      <span>{reAnalyzingForms ? 'Analyzing Form...' : 'Re-Analyze Form'}</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {activeBundle.forms.map((f, idx) => {
@@ -2183,7 +2400,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                           <Eye className="h-3 w-3" />
                           <span>View</span>
                         </button>
-                        {isConfirmingDel ? (
+                        {isManageMode && (isConfirmingDel ? (
                           <div className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-1.5 py-1 dark:bg-red-950/40">
                             <button
                               type="button"
@@ -2209,7 +2426,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                        )}
+                        ))}
                       </div>
                     );
                   })}
@@ -2575,6 +2792,10 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                                   </div>
                                   <input
                                     type="text"
+                                    name={`crm_of_missing_${field.key}`}
+                                    autoComplete="off"
+                                    data-lpignore="true"
+                                    data-form-type="other"
                                     value={fieldValues[field.key] ?? ''}
                                     onChange={(e) =>
                                       setFieldValues((prev) => ({
@@ -2646,6 +2867,10 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                                   </label>
                                   <input
                                     type="text"
+                                    name={`crm_of_review_${field.key}`}
+                                    autoComplete="off"
+                                    data-lpignore="true"
+                                    data-form-type="other"
                                     value={fieldValues[field.key] ?? ''}
                                     onChange={(e) =>
                                       setFieldValues((prev) => ({
@@ -2661,6 +2886,173 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
                           </div>
                         )}
                       </div>
+
+                      {/* Real Signature Pad Section (Enabled from Control Panel -> Offline Form) */}
+                      {enableSignaturePad && (
+                      <div className="neu-card rounded-2xl border border-[#CBD5E1]/80 p-4 dark:border-white/10">
+                        <div className="mb-3 flex items-center gap-2">
+                          <PenTool className="h-4 w-4 text-[#2563EB] dark:text-[#FF8EB4]" />
+                          <div>
+                            <h3 className="text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
+                              Signatures (Signature Pad / Upload)
+                            </h3>
+                            <p className="text-[11px] text-[#475569] dark:text-[#E3AFC6]">
+                              Sign with your signature pad, stylus, mouse, or upload a PNG/JPG signature to place it directly on matching signature lines.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {/* Applicant Signature */}
+                          <div className="neu-inset flex flex-col justify-between gap-2.5 rounded-xl p-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
+                                  Applicant Signature
+                                </p>
+                                <p className="text-[10px] text-[#475569] dark:text-[#E3AFC6]">
+                                  申请人签字 / Applicant&apos;s Signature
+                                </p>
+                              </div>
+                              {applicantSigBase64 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setApplicantSigBase64('');
+                                    setApplicantSigName('');
+                                  }}
+                                  className="cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:text-rose-300"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+
+                            {applicantSigBase64 ? (
+                              <div className="flex h-14 items-center justify-center rounded-lg border border-emerald-300 bg-white px-2 py-1 dark:border-emerald-500/40">
+                                <img
+                                  src={applicantSigBase64}
+                                  alt={applicantSigName || 'Applicant signature preview'}
+                                  className="max-h-12 max-w-full object-contain"
+                                />
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-[#64748B] dark:text-[#E3AFC6]/70">
+                                Optional — leaves signature line blank if skipped.
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSigPadTarget('applicant')}
+                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#1d4ed8] dark:bg-[#FF8EB4] dark:text-[#141414]"
+                              >
+                                <PenTool className="h-3 w-3" />
+                                <span>{applicantSigBase64 ? 'Re-sign' : 'Sign on Pad'}</span>
+                              </button>
+                              <label className="neu-pill inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]">
+                                <Upload className="h-3 w-3" />
+                                <span>Upload</span>
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (!file) return;
+                                    const reader = new FileReader();
+                                    reader.onload = () => {
+                                      const res = typeof reader.result === 'string' ? reader.result : '';
+                                      if (res) {
+                                        setApplicantSigBase64(res);
+                                        setApplicantSigName(file.name);
+                                      }
+                                    };
+                                    reader.readAsDataURL(file);
+                                    e.target.value = '';
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          {/* Sponsor / Guardian Signature */}
+                          <div className="neu-inset flex flex-col justify-between gap-2.5 rounded-xl p-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
+                                  Sponsor / Guardian Signature
+                                </p>
+                                <p className="text-[10px] text-[#475569] dark:text-[#E3AFC6]">
+                                  担保人 / 保证人 / 监护人签名
+                                </p>
+                              </div>
+                              {sponsorSigBase64 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSponsorSigBase64('');
+                                    setSponsorSigName('');
+                                  }}
+                                  className="cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-bold text-rose-600 hover:bg-rose-50 dark:text-rose-300"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+
+                            {sponsorSigBase64 ? (
+                              <div className="flex h-14 items-center justify-center rounded-lg border border-emerald-300 bg-white px-2 py-1 dark:border-emerald-500/40">
+                                <img
+                                  src={sponsorSigBase64}
+                                  alt={sponsorSigName || 'Sponsor signature preview'}
+                                  className="max-h-12 max-w-full object-contain"
+                                />
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-[#64748B] dark:text-[#E3AFC6]/70">
+                                Optional — leaves sponsor/guardian line blank if skipped.
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSigPadTarget('sponsor')}
+                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#1d4ed8] dark:bg-[#FF8EB4] dark:text-[#141414]"
+                              >
+                                <PenTool className="h-3 w-3" />
+                                <span>{sponsorSigBase64 ? 'Re-sign' : 'Sign on Pad'}</span>
+                              </button>
+                              <label className="neu-pill inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]">
+                                <Upload className="h-3 w-3" />
+                                <span>Upload</span>
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (!file) return;
+                                    const reader = new FileReader();
+                                    reader.onload = () => {
+                                      const res = typeof reader.result === 'string' ? reader.result : '';
+                                      if (res) {
+                                        setSponsorSigBase64(res);
+                                        setSponsorSigName(file.name);
+                                      }
+                                    };
+                                    reader.readAsDataURL(file);
+                                    e.target.value = '';
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -3020,7 +3412,7 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
         })()}
 
       {/* 30-Day Offline Forms Trash Modal */}
-      {showTrashModal && (
+      {isManageMode && showTrashModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
           onClick={() => setShowTrashModal(false)}
@@ -3133,6 +3525,50 @@ export function OfflineFormPage({ onNotify }: OfflineFormPageProps) {
             </div>
           </div>
         </div>
+      )}
+
+      <SignaturePadModal
+        isOpen={enableSignaturePad && sigPadTarget !== null}
+        title={
+          sigPadTarget === 'sponsor'
+            ? 'Sponsor / Guardian Signature'
+            : 'Applicant Signature'
+        }
+        subtitle={
+          sigPadTarget === 'sponsor'
+            ? 'Sign on your pad to place it on Guarantor / Financial Sponsor / Guardian signature lines.'
+            : "Sign on your pad to place it on Applicant's Signature (申请人签字) lines."
+        }
+        onClose={() => setSigPadTarget(null)}
+        onSave={(dataUrl, fileName) => {
+          if (sigPadTarget === 'sponsor') {
+            setSponsorSigBase64(dataUrl);
+            setSponsorSigName(fileName);
+          } else if (sigPadTarget === 'applicant') {
+            setApplicantSigBase64(dataUrl);
+            setApplicantSigName(fileName);
+          }
+        }}
+      />
+
+      {reviewFormTarget && (
+        <OfflineFormReviewModal
+          formId={reviewFormTarget.id}
+          formTitle={reviewFormTarget.formTitle}
+          universityName={reviewFormTarget.universityName}
+          globalRules={savedRules.map((r) => ({ id: r.id, title: r.title }))}
+          isAdmin={isAdmin}
+          onClose={() => setReviewFormTarget(null)}
+          onApproved={({ form: updatedForm }) => {
+            if (updatedForm && updatedForm.id) {
+              setForms((prev) =>
+                prev.map((item) => (item.id === updatedForm.id ? { ...item, ...updatedForm } : item))
+              );
+            }
+            onLibraryChanged?.();
+          }}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

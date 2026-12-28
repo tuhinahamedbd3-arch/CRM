@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { eq, lt } from 'drizzle-orm';
 import type { Response } from 'express';
-import { createPool, db } from '../db/index.ts';
+import { createPool, db, isTransientDbError } from '../db/index.ts';
 import { scanJobs } from '../db/schema.ts';
 import type {
   DocumentType,
@@ -90,9 +90,118 @@ export interface ScanQueueManagerOptions {
   extractorFactory?: () => IMultimodalExtractor;
   enableDb?: boolean;
   retentionMs?: number;
+  dbPersistFn?: (record: PersistedScanJobRecord) => Promise<void>;
 }
 
 const VALID_JOB_ID_RE = /^[0-9a-fA-F-]{8,80}$/;
+const PG_SCHEMA_ERROR_CODES = new Set(['42P01', '42703']);
+
+/**
+ * Strips NUL bytes (\u0000) and lone UTF-16 surrogates that PostgreSQL TEXT/JSONB
+ * columns strictly reject (SQLSTATE 22P05 / 22021).
+ */
+export function sanitizePgText(input: string): string {
+  if (!input) return '';
+  let out = '';
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code === 0) continue;
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < input.length ? input.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += input[i] + input[i + 1];
+        i += 1;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      continue;
+    }
+    out += input[i];
+  }
+  return out;
+}
+
+export function sanitizePgJsonValue(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') return sanitizePgText(value);
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'function' || typeof value === 'symbol') return null;
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  }
+  if (typeof value === 'object') {
+    if (seen.has(value)) return null;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      const arr = value.map((item) => sanitizePgJsonValue(item, seen));
+      seen.delete(value);
+      return arr;
+    }
+    const cleanObj: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') {
+        continue;
+      }
+      cleanObj[sanitizePgText(k)] = sanitizePgJsonValue(v, seen);
+    }
+    seen.delete(value);
+    return cleanObj;
+  }
+  return null;
+}
+
+export function sanitizeScanRecordForPg(
+  record: PersistedScanJobRecord
+): PersistedScanJobRecord {
+  const safeCreatedAt = Number.isFinite(record.createdAt) ? record.createdAt : Date.now();
+  const safeUpdatedAt = Number.isFinite(record.updatedAt) ? record.updatedAt : Date.now();
+  return {
+    jobId: sanitizePgText(record.jobId),
+    ownerUid: sanitizePgText(record.ownerUid),
+    status: record.status,
+    createdAt: safeCreatedAt,
+    updatedAt: safeUpdatedAt,
+    activePassMessage: sanitizePgText(record.activePassMessage || ''),
+    fileProgress: (sanitizePgJsonValue(record.fileProgress || {}) || {}) as Record<
+      string,
+      JobFileProgress
+    >,
+    liveFindings: (sanitizePgJsonValue(record.liveFindings || []) || []) as JobLiveFinding[],
+    inputDocs: (sanitizePgJsonValue(record.inputDocs || []) || []) as PersistedScanInputDoc[],
+    engineStats: record.engineStats
+      ? (sanitizePgJsonValue(record.engineStats) as ScanEngineStats)
+      : undefined,
+    result: record.result
+      ? (sanitizePgJsonValue(record.result) as ScanJobResult)
+      : undefined,
+    error: record.error ? sanitizePgText(record.error) : '',
+    workerInstanceId: sanitizePgText(record.workerInstanceId || ''),
+    workerPid: Number.isInteger(record.workerPid) ? record.workerPid : 0,
+  };
+}
+
+function getPgErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const anyErr = err as { code?: string; cause?: unknown };
+  if (typeof anyErr.code === 'string') return anyErr.code;
+  if (anyErr.cause && anyErr.cause !== err) return getPgErrorCode(anyErr.cause);
+  return undefined;
+}
+
+function formatDbErrorSummary(err: unknown): string {
+  if (!err || typeof err !== 'object') return String(err);
+  const anyErr = err as { code?: string; message?: string; cause?: unknown };
+  const cause =
+    anyErr.cause && anyErr.cause !== err && typeof anyErr.cause === 'object'
+      ? (anyErr.cause as { code?: string; message?: string })
+      : null;
+  const code = cause?.code || anyErr.code;
+  const msg = cause?.message || anyErr.message || String(err);
+  return code ? `[${code}] ${msg}` : msg;
+}
 
 function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -107,12 +216,28 @@ function isPidAlive(pid: number): boolean {
 export class ScanQueueManager {
   private readonly jobs = new Map<string, ScanJobState>();
   private readonly recoveringJobs = new Set<string>();
+  private readonly dbWriteStates = new Map<
+    string,
+    {
+      inFlight: Promise<void> | null;
+      pendingRecord: PersistedScanJobRecord | null;
+      pendingForce: boolean;
+    }
+  >();
+  private readonly diskWriteStates = new Map<
+    string,
+    {
+      inFlight: Promise<void> | null;
+      pendingJson: string | null;
+    }
+  >();
   private readonly instanceId = crypto.randomUUID();
   private readonly jobDir: string;
   private readonly storage: IFileStorage;
   private readonly extractorFactory: () => IMultimodalExtractor;
   private readonly enableDb: boolean;
   private readonly retentionMs: number;
+  private readonly dbPersistFn?: (record: PersistedScanJobRecord) => Promise<void>;
   private tableEnsurePromise: Promise<void> | null = null;
 
   constructor(options: ScanQueueManagerOptions = {}) {
@@ -124,9 +249,11 @@ export class ScanQueueManager {
     this.extractorFactory = options.extractorFactory || createMultimodalExtractor;
     this.enableDb = options.enableDb ?? process.env.VITEST !== 'true';
     this.retentionMs = options.retentionMs ?? 2 * 60 * 60 * 1000;
+    this.dbPersistFn = options.dbPersistFn;
   }
 
   private isDbConfigured(): boolean {
+    if (this.dbPersistFn) return this.enableDb;
     return Boolean(
       this.enableDb && process.env.SQL_HOST && process.env.SQL_DB_NAME
     );
@@ -143,43 +270,114 @@ export class ScanQueueManager {
   }
 
   private async ensureScanJobsTable(): Promise<void> {
+    if (this.dbPersistFn) return;
     if (!this.isDbConfigured()) return;
     if (!this.tableEnsurePromise) {
       this.tableEnsurePromise = (async () => {
         const pool = createPool();
-        try {
-          const check = await pool.query<{ tbl: string | null }>(
-            `SELECT to_regclass('public.scan_jobs') AS tbl`
-          );
-          if (check.rows[0]?.tbl) {
-            return;
-          }
-        } catch {
-          // Fall through to table creation attempt
+        const colsRes = await pool.query<{ column_name: string }>(
+          `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'scan_jobs'`
+        );
+        const existingCols = new Set(colsRes.rows.map((r) => r.column_name));
+        const requiredCols = [
+          'job_id',
+          'owner_uid',
+          'status',
+          'active_pass_message',
+          'file_progress_json',
+          'live_findings_json',
+          'input_docs_json',
+          'result_json',
+          'error',
+          'worker_instance_id',
+          'worker_pid',
+          'created_at',
+          'updated_at',
+        ];
+        if (requiredCols.every((col) => existingCols.has(col))) {
+          return;
+        }
+
+        let adminPool: import('pg').Pool | null = null;
+        let ddlPool = pool;
+        if (process.env.SQL_ADMIN_USER && process.env.SQL_ADMIN_PASSWORD) {
+          const { Pool } = await import('pg');
+          adminPool = new Pool({
+            host: process.env.SQL_HOST,
+            user: process.env.SQL_ADMIN_USER,
+            password: process.env.SQL_ADMIN_PASSWORD,
+            database: process.env.SQL_DB_NAME,
+            max: 2,
+            connectionTimeoutMillis: 15000,
+          });
+          ddlPool = adminPool;
         }
 
         try {
-          await pool.query(
-            `CREATE TABLE IF NOT EXISTS scan_jobs (
-              job_id TEXT PRIMARY KEY,
-              owner_uid TEXT NOT NULL,
-              status TEXT NOT NULL DEFAULT 'queued',
-              active_pass_message TEXT NOT NULL DEFAULT '',
-              file_progress_json JSONB NOT NULL,
-              live_findings_json JSONB NOT NULL,
-              input_docs_json JSONB NOT NULL,
-              result_json JSONB,
-              error TEXT NOT NULL DEFAULT '',
-              worker_instance_id TEXT NOT NULL DEFAULT '',
-              worker_pid INTEGER NOT NULL DEFAULT 0,
-              created_at TIMESTAMP DEFAULT NOW() NOT NULL,
-              updated_at TIMESTAMP DEFAULT NOW() NOT NULL
-            )`
-          );
-        } catch (err) {
-          console.warn('Scan jobs table ensure warning:', err);
+          if (existingCols.size === 0) {
+            await ddlPool.query(
+              `CREATE TABLE IF NOT EXISTS scan_jobs (
+                job_id TEXT PRIMARY KEY,
+                owner_uid TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued',
+                active_pass_message TEXT NOT NULL DEFAULT '',
+                file_progress_json JSONB NOT NULL,
+                live_findings_json JSONB NOT NULL,
+                input_docs_json JSONB NOT NULL,
+                result_json JSONB,
+                error TEXT NOT NULL DEFAULT '',
+                worker_instance_id TEXT NOT NULL DEFAULT '',
+                worker_pid INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT NOW() NOT NULL,
+                updated_at TIMESTAMP DEFAULT NOW() NOT NULL
+              )`
+            );
+            return;
+          }
+
+          const alterStatements: string[] = [];
+          if (!existingCols.has('active_pass_message')) {
+            alterStatements.push(`ADD COLUMN IF NOT EXISTS active_pass_message TEXT NOT NULL DEFAULT ''`);
+          }
+          if (!existingCols.has('file_progress_json')) {
+            alterStatements.push(`ADD COLUMN IF NOT EXISTS file_progress_json JSONB NOT NULL DEFAULT '{}'::jsonb`);
+          }
+          if (!existingCols.has('live_findings_json')) {
+            alterStatements.push(`ADD COLUMN IF NOT EXISTS live_findings_json JSONB NOT NULL DEFAULT '[]'::jsonb`);
+          }
+          if (!existingCols.has('input_docs_json')) {
+            alterStatements.push(`ADD COLUMN IF NOT EXISTS input_docs_json JSONB NOT NULL DEFAULT '[]'::jsonb`);
+          }
+          if (!existingCols.has('result_json')) {
+            alterStatements.push(`ADD COLUMN IF NOT EXISTS result_json JSONB`);
+          }
+          if (!existingCols.has('error')) {
+            alterStatements.push(`ADD COLUMN IF NOT EXISTS error TEXT NOT NULL DEFAULT ''`);
+          }
+          if (!existingCols.has('worker_instance_id')) {
+            alterStatements.push(`ADD COLUMN IF NOT EXISTS worker_instance_id TEXT NOT NULL DEFAULT ''`);
+          }
+          if (!existingCols.has('worker_pid')) {
+            alterStatements.push(`ADD COLUMN IF NOT EXISTS worker_pid INTEGER NOT NULL DEFAULT 0`);
+          }
+          if (!existingCols.has('created_at')) {
+            alterStatements.push(`ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW() NOT NULL`);
+          }
+          if (!existingCols.has('updated_at')) {
+            alterStatements.push(`ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW() NOT NULL`);
+          }
+          if (alterStatements.length > 0) {
+            await ddlPool.query(`ALTER TABLE scan_jobs ${alterStatements.join(', ')}`);
+          }
+        } finally {
+          if (adminPool) {
+            await adminPool.end().catch(() => {});
+          }
         }
-      })();
+      })().catch((err) => {
+        this.tableEnsurePromise = null;
+        throw err;
+      });
     }
     await this.tableEnsurePromise;
   }
@@ -192,10 +390,10 @@ export class ScanQueueManager {
       createdAt: job.createdAt,
       updatedAt: job.updatedAt,
       activePassMessage: job.activePassMessage,
-      fileProgress: job.fileProgress,
-      liveFindings: job.liveFindings,
-      inputDocs: job.inputDocs,
-      engineStats: job.engineStats,
+      fileProgress: { ...job.fileProgress },
+      liveFindings: [...job.liveFindings],
+      inputDocs: [...job.inputDocs],
+      engineStats: { ...job.engineStats },
       result: job.result,
       error: job.error,
       workerInstanceId: job.workerInstanceId,
@@ -203,9 +401,157 @@ export class ScanQueueManager {
     };
   }
 
+  private async writeRecordToDbWithRetry(
+    rawRecord: PersistedScanJobRecord,
+    force: boolean
+  ): Promise<void> {
+    if (!this.isDbConfigured()) return;
+    const record = sanitizeScanRecordForPg(rawRecord);
+    const isTerminal = record.status === 'completed' || record.status === 'failed';
+    const maxAttempts = force || isTerminal ? 4 : 2;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        await this.ensureScanJobsTable();
+        if (this.dbPersistFn) {
+          await this.dbPersistFn(record);
+        } else {
+          await db
+            .insert(scanJobs)
+            .values({
+              jobId: record.jobId,
+              ownerUid: record.ownerUid,
+              status: record.status,
+              activePassMessage: record.activePassMessage,
+              fileProgressJson: record.fileProgress,
+              liveFindingsJson: record.liveFindings,
+              inputDocsJson: record.inputDocs,
+              resultJson: record.result ?? null,
+              error: record.error || '',
+              workerInstanceId: record.workerInstanceId,
+              workerPid: record.workerPid,
+              createdAt: new Date(record.createdAt),
+              updatedAt: new Date(record.updatedAt),
+            })
+            .onConflictDoUpdate({
+              target: scanJobs.jobId,
+              set: {
+                status: record.status,
+                activePassMessage: record.activePassMessage,
+                fileProgressJson: record.fileProgress,
+                liveFindingsJson: record.liveFindings,
+                resultJson: record.result ?? null,
+                error: record.error || '',
+                workerInstanceId: record.workerInstanceId,
+                workerPid: record.workerPid,
+                updatedAt: new Date(record.updatedAt),
+              },
+            });
+        }
+        return;
+      } catch (err) {
+        const code = getPgErrorCode(err);
+        if (code && PG_SCHEMA_ERROR_CODES.has(code) && attempt < maxAttempts) {
+          this.tableEnsurePromise = null;
+          continue;
+        }
+        if (isTransientDbError(err)) {
+          if (attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, 500 * attempt));
+            continue;
+          }
+          // Non-terminal progress heartbeats already succeeded on local disk and will
+          // be superseded by the next update/terminal write, so avoid noisy transient logs.
+          if (!force && !isTerminal) {
+            return;
+          }
+        }
+        console.warn(
+          `Scan job DB persist warning (${record.jobId}): ${formatDbErrorSummary(err)}`
+        );
+        return;
+      }
+    }
+  }
+
+  private enqueueDbPersist(record: PersistedScanJobRecord, force: boolean): Promise<void> {
+    if (!this.isDbConfigured()) return Promise.resolve();
+
+    let state = this.dbWriteStates.get(record.jobId);
+    if (!state) {
+      state = { inFlight: null, pendingRecord: null, pendingForce: false };
+      this.dbWriteStates.set(record.jobId, state);
+    }
+
+    state.pendingRecord = record;
+    state.pendingForce = state.pendingForce || force;
+
+    if (!state.inFlight) {
+      const currentState = state;
+      currentState.inFlight = (async () => {
+        try {
+          while (currentState.pendingRecord) {
+            const nextRecord = currentState.pendingRecord;
+            const nextForce = currentState.pendingForce;
+            currentState.pendingRecord = null;
+            currentState.pendingForce = false;
+            await this.writeRecordToDbWithRetry(nextRecord, nextForce);
+          }
+        } finally {
+          currentState.inFlight = null;
+          if (!currentState.pendingRecord) {
+            this.dbWriteStates.delete(record.jobId);
+          }
+        }
+      })();
+    }
+
+    return state.inFlight ?? Promise.resolve();
+  }
+
+  private enqueueDiskPersist(jobId: string, jsonPayload: string): Promise<void> {
+    const target = this.resolveSafeJobPath(jobId);
+    if (!target) return Promise.resolve();
+
+    let state = this.diskWriteStates.get(jobId);
+    if (!state) {
+      state = { inFlight: null, pendingJson: null };
+      this.diskWriteStates.set(jobId, state);
+    }
+    state.pendingJson = jsonPayload;
+
+    if (!state.inFlight) {
+      const currentState = state;
+      currentState.inFlight = (async () => {
+        try {
+          await fs.mkdir(this.jobDir, { recursive: true });
+          while (currentState.pendingJson !== null) {
+            const payload = currentState.pendingJson;
+            currentState.pendingJson = null;
+            const tmp = `${target}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+            await fs.writeFile(tmp, payload, 'utf8');
+            await fs.rename(tmp, target);
+          }
+        } catch (err) {
+          console.warn(`Scan job disk persist warning (${jobId}):`, err);
+        } finally {
+          currentState.inFlight = null;
+          if (currentState.pendingJson === null) {
+            this.diskWriteStates.delete(jobId);
+          }
+        }
+      })();
+    }
+
+    return state.inFlight ?? Promise.resolve();
+  }
+
   private async persistJob(
     job: ScanJobState,
-    options: { force?: boolean } = {}
+    options: {
+      force?: boolean;
+      patch?: Partial<Pick<PersistedScanJobRecord, 'status' | 'result' | 'error'>>;
+    } = {}
   ): Promise<void> {
     const now = Date.now();
     if (!options.force && now - job.lastPersistedAt < 1000) {
@@ -213,60 +559,13 @@ export class ScanQueueManager {
     }
     job.updatedAt = now;
     job.lastPersistedAt = now;
-    const record = this.toRecord(job);
+    const record: PersistedScanJobRecord = {
+      ...this.toRecord(job),
+      ...(options.patch || {}),
+    };
 
-    const diskWrite = (async () => {
-      const target = this.resolveSafeJobPath(job.jobId);
-      if (!target) return;
-      try {
-        await fs.mkdir(this.jobDir, { recursive: true });
-        const tmp = `${target}.${crypto.randomUUID().slice(0, 8)}.tmp`;
-        await fs.writeFile(tmp, JSON.stringify(record), 'utf8');
-        await fs.rename(tmp, target);
-      } catch (err) {
-        console.warn(`Scan job disk persist warning (${job.jobId}):`, err);
-      }
-    })();
-
-    const dbWrite = (async () => {
-      if (!this.isDbConfigured()) return;
-      try {
-        await this.ensureScanJobsTable();
-        await db
-          .insert(scanJobs)
-          .values({
-            jobId: record.jobId,
-            ownerUid: record.ownerUid,
-            status: record.status,
-            activePassMessage: record.activePassMessage,
-            fileProgressJson: record.fileProgress,
-            liveFindingsJson: record.liveFindings,
-            inputDocsJson: record.inputDocs,
-            resultJson: record.result ?? null,
-            error: record.error || '',
-            workerInstanceId: record.workerInstanceId,
-            workerPid: record.workerPid,
-            createdAt: new Date(record.createdAt),
-            updatedAt: new Date(record.updatedAt),
-          })
-          .onConflictDoUpdate({
-            target: scanJobs.jobId,
-            set: {
-              status: record.status,
-              activePassMessage: record.activePassMessage,
-              fileProgressJson: record.fileProgress,
-              liveFindingsJson: record.liveFindings,
-              resultJson: record.result ?? null,
-              error: record.error || '',
-              workerInstanceId: record.workerInstanceId,
-              workerPid: record.workerPid,
-              updatedAt: new Date(record.updatedAt),
-            },
-          });
-      } catch (err) {
-        console.warn(`Scan job DB persist warning (${job.jobId}):`, err);
-      }
-    })();
+    const diskWrite = this.enqueueDiskPersist(job.jobId, JSON.stringify(record));
+    const dbWrite = this.enqueueDbPersist(record, Boolean(options.force));
 
     if (options.force) {
       await Promise.allSettled([diskWrite, dbWrite]);
@@ -828,9 +1127,12 @@ export class ScanQueueManager {
         portfolioProfile: engineResult.portfolioProfile,
       };
 
+      await this.persistJob(job, {
+        force: true,
+        patch: { status: 'completed', result: finalResult },
+      });
       job.result = finalResult;
       job.status = 'completed';
-      await this.persistJob(job, { force: true });
 
       this.emit(job, {
         type: 'job_completed',
@@ -841,9 +1143,12 @@ export class ScanQueueManager {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Scan pipeline failed.';
+      await this.persistJob(job, {
+        force: true,
+        patch: { status: 'failed', error: msg },
+      });
       job.status = 'failed';
       job.error = msg;
-      await this.persistJob(job, { force: true });
       this.emit(job, {
         type: 'job_failed',
         jobId: job.jobId,

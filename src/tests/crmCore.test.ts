@@ -4992,3 +4992,245 @@ describe('Liaoning Petrochemical University (LNPU) offline form mapping & autofi
   });
 });
 
+describe('China University of Petroleum East China (CUPE) offline form mapping & autofill', () => {
+  const buildDocx = async (bodyInnerXml: string): Promise<Buffer> => {
+    const zip = new JSZip();
+    zip.file(
+      '[Content_Types].xml',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+    );
+    zip.file(
+      '_rels/.rels',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+    );
+    zip.file(
+      'word/_rels/document.xml.rels',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+    );
+    zip.file(
+      'word/document.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${bodyInnerXml}</w:body></w:document>`
+    );
+    return zip.generateAsync({ type: 'nodebuffer' });
+  };
+
+  const rn = (t: string) => `<w:r><w:t xml:space="preserve">${t}</w:t></w:r>`;
+  const hl = (t: string) =>
+    `<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t xml:space="preserve">${t}</w:t></w:r>`;
+  const ul = (t: string) =>
+    `<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">${t}</w:t></w:r>`;
+  const plainOf = (xml: string) =>
+    Array.from(xml.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g))
+      .map((m) => m[1])
+      .join('')
+      .replace(/\u00A0/g, ' ');
+
+  it('formats YYYY-MM-DD dates, skips Consulate/Chinese Name/tick rows, maps Education/Family roles cleanly, and preserves Signature underline + Date blank', async () => {
+    const cupeDocx = await buildDocx(`
+      <w:p>${rn('1. *Personal Info 个人基本信息')}</w:p>
+      <w:tbl>
+        <w:tr>
+          <w:tc><w:p>${rn('Chinese Name (if applicable) 中文名')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p>${rn('*Present country/city 当前所在国家/城市')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('*Place of birth (as passport) 出生地（与护照一致）')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p>${rn('*Date of birth (YYYY-MM-DD) 出生日期（年-月-日）')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('*Passport No. 护照号')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p>${rn('*Passport expiry date (YYYY-MM-DD) 护照有效期至（年-月-日）')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('Native language 母语')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p>${rn('Official language 官方语言')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('Name of the Consulate applying for visa 申请签证的使馆名称')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p>${rn('Email of the Consulate applying for visa 申请签证的使馆邮箱')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('*Marital status 婚姻状况')}</w:p></w:tc>
+          <w:tc><w:tcPr><w:gridSpan w:val="3"/></w:tcPr><w:p>${rn('Single 单身___√___ Married 已婚______ Divorced 离异______（Please check 请打√）')}</w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('*Highest education level 最高学历')}</w:p></w:tc>
+          <w:tc><w:tcPr><w:gridSpan w:val="3"/></w:tcPr><w:p>${rn('High school高中___√___ Bachelor本科______ Master硕士______（Please check请打√）')}</w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('*Current address (street, city, country) 当前居住地址:')}</w:p></w:tc>
+          <w:tc><w:tcPr><w:gridSpan w:val="3"/></w:tcPr><w:p>${rn('*Current address (street, city, country) 当前居住地址（街道，城市，国家）：')}</w:p><w:p>${hl('TRIPOLI, LIBYA')}</w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('*家庭电话 Home Tel')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p>${rn('*家庭电话')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+        </w:tr>
+      </w:tbl>
+      <w:p>${rn('2. *Education Background 教育背景')}</w:p>
+      <w:tbl>
+        <w:tr>
+          <w:tc><w:p>${rn('Education Stage 学习阶段')}</w:p></w:tc>
+          <w:tc><w:p>${rn('*Name of School 学校名称')}</w:p></w:tc>
+          <w:tc><w:p>${rn('Country Where School is 所在国家')}</w:p></w:tc>
+          <w:tc><w:p>${rn('GPA')}</w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('High school 高中')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p/></w:tc>
+        </w:tr>
+      </w:tbl>
+      <w:p>${rn('4. *Family Members 家庭成员')}</w:p>
+      <w:tbl>
+        <w:tr>
+          <w:tc><w:p>${rn('Relationship 关系')}</w:p></w:tc>
+          <w:tc><w:p>${rn('*Name 姓名')}</w:p></w:tc>
+          <w:tc><w:p>${rn('Occupation 职业')}</w:p></w:tc>
+          <w:tc><w:p>${rn('Email 邮箱')}</w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('Father父亲')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p/></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('Mother母亲')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p/></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p>${rn('Other其他人')}</w:p></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p/></w:tc>
+          <w:tc><w:p/></w:tc>
+        </w:tr>
+      </w:tbl>
+      <w:p>${rn('8.*Pic of Applicant (Student)’s Handwritten Signature申请人（学生）本人手写签名照片')}</w:p>
+      <w:tbl>
+        <w:tr><w:tc><w:p/></w:tc></w:tr>
+      </w:tbl>
+      <w:p>${rn('I Hereby Affirm That 申请人保证：')}</w:p>
+      <w:p>${rn('申请人签字/Signature :_________________  日期/Date: :')}${ul('\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0')}</w:p>
+    `);
+
+    const parsed = await parseDocxFormStructure(cupeDocx);
+    const byLoc = new Map(parsed.suggestedSlots.map((s) => [s.docxLocator, s]));
+
+    expect(byLoc.get('t:0:r:0:c:1')).toBeUndefined(); // Chinese Name stays blank
+    expect(byLoc.get('t:0:r:1:c:3')?.mappedFieldKey).toBe('dateOfBirth');
+    expect(byLoc.get('t:0:r:2:c:3')?.mappedFieldKey).toBe('passportExpiryDate');
+    expect(byLoc.get('t:0:r:3:c:3')?.mappedFieldKey).toBe('nativeLanguage');
+    expect(byLoc.get('t:0:r:4:c:1')).toBeUndefined(); // Consulate Name excluded
+    expect(byLoc.get('t:0:r:4:c:3')).toBeUndefined(); // Consulate Email excluded
+    expect(byLoc.get('t:0:r:5:c:1')).toBeUndefined(); // √ tick row preserved
+    expect(byLoc.get('t:0:r:6:c:1')).toBeUndefined(); // √ tick row preserved
+    expect(byLoc.get('t:0:r:7:c:1:p:0')?.mappedFieldKey).toBe('address');
+    expect(byLoc.get('t:0:r:7:c:1:p:1')?.mappedFieldKey).toBe('clearMask');
+    expect(byLoc.get('t:0:r:8:c:3')?.mappedFieldKey).toBe('phone');
+    expect(byLoc.get('t:1:r:1:c:2')?.mappedFieldKey).toBe('country');
+    expect(byLoc.get('t:2:r:1:c:1')?.mappedFieldKey).toBe('fatherName');
+    expect(byLoc.get('t:2:r:2:c:1')?.mappedFieldKey).toBe('motherName');
+    expect(byLoc.get('t:2:r:3:c:0')).toBeUndefined(); // "Other其他人" row label preserved
+    expect(byLoc.get('t:3:r:0:c:0')?.mappedFieldKey).not.toBe('studentPhoto'); // handwritten signature box not studentPhoto
+
+    const sigDateSlot = parsed.suggestedSlots.find((s) => s.mappedFieldKey === 'todayDate');
+    expect(sigDateSlot).toBeDefined();
+
+    const ctx = createEmptyStudentFillContext('China University of Petroleum East China(CUPE)');
+    ctx.fullName = 'SALIM SUHAYB ABDULLAH ALFEETOURI';
+    ctx.surname = 'SALIM';
+    ctx.givenName = 'SUHAYB ABDULLAH ALFEETOURI';
+    ctx.passportNumber = 'AF425056';
+    ctx.dateOfBirth = '2008-08-06';
+    ctx.passportIssueDate = '2025-05-15';
+    ctx.passportExpiryDate = '2033-05-15';
+    ctx.nationality = 'LIBYAN';
+    ctx.placeOfBirth = 'TRIPOLI';
+    ctx.phone = '+218912345678';
+    ctx.email = 'suhayb5056@edugmails.com';
+    ctx.address = 'TRIPOLI, LIBYA';
+    ctx.profileExt = {
+      gender: 'MALE',
+      religion: 'ISLAM',
+      maritalStatus: 'SINGLE',
+      country: 'LIBYA',
+      currentOccupation: 'STUDENT',
+      addressCountry: 'LIBYA',
+      addressCity: 'TRIPOLI',
+      addressZip: '00000',
+      educationHistory: [
+        {
+          universityName: 'AL SAQR AL HUR INTERNATIONAL SCHOOL',
+          studyDuration: '2022-09-01 TO 2025-06-30',
+          major: 'SCIENCE',
+          educationStatus: 'SENIOR HIGH',
+        },
+      ],
+      familyMembers: [
+        {
+          relation: 'FATHER',
+          name: 'ABDULLAH ALFEETOURI',
+          occupation: 'ENGINEER',
+          organization: 'OIL CO',
+          dateOfBirth: '1975-01-01',
+          idOrPassportNumber: 'F111',
+          phone: '+218911111111',
+          email: 'father@example.com',
+        },
+        {
+          relation: 'MOTHER',
+          name: 'FATIMA SALIM',
+          occupation: 'TEACHER',
+          organization: 'HIGH SCHOOL',
+          dateOfBirth: '1980-02-02',
+          idOrPassportNumber: 'M222',
+          phone: '+218922222222',
+          email: 'mother@example.com',
+        },
+      ],
+    };
+
+    const values = await resolveOfflineFormValuesForStudent(parsed.suggestedSlots, ctx);
+    const rendered = await renderFilledOfflineFormBuffer({
+      fileFormat: 'docx',
+      fileBuffer: cupeDocx,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      slots: parsed.suggestedSlots,
+      valuesBySlotId: values,
+    });
+
+    const outXml = await (await JSZip.loadAsync(rendered.buffer)).file('word/document.xml')!.async('string');
+    const outTxt = plainOf(outXml);
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    expect(outTxt).toContain('2008-08-06');
+    expect(outTxt).not.toContain('06-08-2008');
+    expect(outTxt).toContain('2033-05-15');
+    expect(outTxt).toContain('ARABIC');
+    expect(outTxt).toContain('Single 单身___√___ Married 已婚______');
+    expect(outTxt).toContain('High school高中___√___ Bachelor本科______');
+    expect(outTxt).toContain('Other其他人');
+    expect(outTxt).toContain('ABDULLAH ALFEETOURI');
+    expect(outTxt).toContain('FATIMA SALIM');
+    expect(outTxt).toContain('申请人签字/Signature :_________________  日期/Date: :');
+    expect(outTxt).toMatch(new RegExp(`日期/Date:\\s*:\\s*${todayIso}`));
+    expect(outTxt).not.toContain(`Signature :${todayIso}`);
+  });
+});
+
+

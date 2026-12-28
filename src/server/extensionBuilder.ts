@@ -2410,21 +2410,43 @@ const CONTENT_JS = `
   }
 
   function deriveNativeLanguageClient(countryOrNationality) {
-    const raw = String(countryOrNationality || '').toLowerCase();
-    if (/pakistan/.test(raw)) return 'Urdu';
+    const raw = String(countryOrNationality || '').trim().toLowerCase();
+    if (!raw) return 'English';
     if (/bangladesh/.test(raw)) return 'Bengali';
-    if (/afghanistan/.test(raw)) return 'Pashto';
-    if (/iran/.test(raw)) return 'Persian';
-    if (/yemen|saudi|uae|united arab emirates|egypt|morocco|sudan|libya|iraq|jordan|syria|oman/.test(raw)) return 'Arabic';
+    if (/pakistan/.test(raw)) return 'Urdu';
+    if (/afghan/.test(raw)) return 'Pashto';
+    if (/iran|persia/.test(raw)) return 'Persian';
+    if (/yemen|saudi|uae|united arab emirates|emirati|egypt|morocc|maroc|sudan|libya|iraq|jordan|syria|oman|qatar|bahrain|kuwait|leban|algeria|tunisia|palestin/.test(raw)) return 'Arabic';
     if (/indonesia/.test(raw)) return 'Indonesian';
-    if (/malaysia/.test(raw)) return 'Malay';
+    if (/malaysia|brunei/.test(raw)) return 'Malay';
     if (/india/.test(raw)) return 'Hindi';
     if (/nepal/.test(raw)) return 'Nepali';
-    if (/turkey|turkiye/.test(raw)) return 'Turkish';
+    if (/sri\s*lanka/.test(raw)) return 'Sinhala';
+    if (/turkey|turkiye|turkish/.test(raw)) return 'Turkish';
     if (/russia/.test(raw)) return 'Russian';
+    if (/kyrgyz/.test(raw)) return 'Kyrgyz';
+    if (/kazakh/.test(raw)) return 'Kazakh';
+    if (/uzbek/.test(raw)) return 'Uzbek';
+    if (/tajik/.test(raw)) return 'Tajik';
+    if (/turkmen/.test(raw)) return 'Turkmen';
     if (/vietnam/.test(raw)) return 'Vietnamese';
-    if (/thailand/.test(raw)) return 'Thai';
+    if (/thailand|\bthai\b/.test(raw)) return 'Thai';
+    if (/myanmar|burma|burmese/.test(raw)) return 'Burmese';
+    if (/cambodia|khmer/.test(raw)) return 'Khmer';
+    if (/\blaos\b|\blao\b/.test(raw)) return 'Lao';
+    if (/korea/.test(raw)) return 'Korean';
+    if (/japan/.test(raw)) return 'Japanese';
+    if (/china|chinese/.test(raw)) return 'Chinese';
     if (/ethiopia/.test(raw)) return 'Amharic';
+    if (/somali/.test(raw)) return 'Somali';
+    if (/tanzania|kenya/.test(raw)) return 'Swahili';
+    if (/rwanda/.test(raw)) return 'Kinyarwanda';
+    if (/guinea|senegal|ivory|cote\s*d|cameroon|congo|\bmali\b|benin|togo|\bniger\b|gabon|france|french/.test(raw) && !/nigeria|papua|equatorial|guinea-bissau/.test(raw)) return 'French';
+    if (/brazil|brasil|brasileir|portug|angola|mozambique/.test(raw)) return 'Portuguese';
+    if (/spain|spanish|mexic|colombia|argentin|peru|chile|venezuela|ecuador|bolivia|paraguay|uruguay|cuba|dominican|guatemala|honduras|el salvador|nicaragua|costa rica|panama/.test(raw)) return 'Spanish';
+    if (/german|austria|switzerland|swiss/.test(raw)) return 'German';
+    if (/ital/.test(raw)) return 'Italian';
+    if (/netherland|dutch|holland|belgi/.test(raw)) return 'Dutch';
     return 'English';
   }
 

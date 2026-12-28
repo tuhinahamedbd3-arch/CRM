@@ -74,6 +74,19 @@ import {
   type PortalPageIntent,
 } from './src/server/extensionFieldMapper.ts';
 import { normalizePhoneValue } from './src/server/fieldResolutionEngine.ts';
+import { generateFilledPortfolioApplicationPdf } from './src/server/portfolioApplicationPdf.ts';
+import {
+  PORTFOLIO_REPORTS_SETTINGS_KEY,
+  buildPortfolioWorkPayload,
+  parsePastedWorkReport,
+  sanitizePastedReportsStore,
+  type PastedReportsStore,
+} from './src/server/workPortfolioService.ts';
+import {
+  inferNativeLanguageUppercase,
+  normalizeStoredNativeLanguage,
+  resolveNativeLanguageInfo,
+} from './src/utils/nativeLanguage.ts';
 import {
   analyzeFilesForGuetRename,
   buildGuetRenamedZipBuffer,
@@ -86,6 +99,18 @@ import {
   toUtf8ContentDisposition,
   type GuetSlotAssignment,
 } from './src/utils/guetFileRename.ts';
+import {
+  analyzeFilesForNormalRename,
+  buildNormalRenamedZipBuffer,
+  type NormalAnalyzeInputFile,
+} from './src/server/normalFileRenameEngine.ts';
+import {
+  VALID_NORMAL_SLOT_KEYS,
+  assignNormalRenamedFilenames,
+  extractNormalFileExtension,
+  type NormalDocSlotKey,
+  type NormalSlotAssignment,
+} from './src/utils/normalFileRename.ts';
 import {
   createMultimodalExtractor,
   type DocumentInputPayload,
@@ -120,6 +145,8 @@ import {
 } from './src/server/runtimeConfig.ts';
 import type { CrmControlConfig, OfflineFormSlot } from './src/types/crm.ts';
 import { fileStorage, guetTempStorage } from './src/server/storage.ts';
+import { registerOfflineFormRoutes } from './src/server/routes/offlineFormRoutes.ts';
+import { registerFileRenameRoutes } from './src/server/routes/fileRenameRoutes.ts';
 import { generateCachedThumbnail } from './src/server/thumbnail.ts';
 import {
   extractEmailFromTextFilename,
@@ -263,6 +290,16 @@ const guetUpload = multer({
   limits: {
     fileSize: 40 * 1024 * 1024, // Supports PDF/images or student ZIP bundles
     files: 35,
+  },
+});
+
+const NORMAL_VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm', '.mkv', '.avi', '.m4v']);
+
+const normalUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 80 * 1024 * 1024, // Supports PDFs, images, ZIPs, and introduction videos
+    files: 40,
   },
 });
 
@@ -458,6 +495,7 @@ const PortfolioExtendedSchema = z.object({
   religion: z.string().max(80).optional().default(''),
   maritalStatus: z.string().max(60).optional().default(''),
   country: z.string().max(120).optional().default(''),
+  nativeLanguage: z.string().max(120).optional().default(''),
   currentOccupation: z.string().max(150).optional().default(''),
   drugHistory: z.string().max(120).optional().default('NO'),
   physicalStatus: z.string().max(120).optional().default('HEALTHY'),
@@ -513,6 +551,7 @@ const UpdateStudentSchema = z.object({
   maritalStatus: z.string().max(60).optional(),
   nationality: z.string().max(120).optional(),
   country: z.string().max(120).optional(),
+  nativeLanguage: z.string().max(120).optional(),
   currentOccupation: z.string().max(150).optional(),
   drugHistory: z.string().max(120).optional(),
   physicalStatus: z.string().max(120).optional(),
@@ -1031,6 +1070,13 @@ function buildPortfolioProfileFromStudent(
     religion: stored.religion || '',
     maritalStatus: stored.maritalStatus || '',
     country: normalizedCountry,
+    nativeLanguage: normalizeStoredNativeLanguage(
+      stored.nativeLanguage,
+      s.nationality,
+      normalizedCountry,
+      normalizedAddressCountry,
+      s.placeOfBirth
+    ),
     currentOccupation: stored.currentOccupation || 'STUDENT',
     drugHistory: stored.drugHistory || 'NO',
     physicalStatus: stored.physicalStatus || 'HEALTHY',
@@ -1667,6 +1713,12 @@ export async function createAppServer() {
         '.txt': 'text/plain; charset=utf-8',
         '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         '.doc': 'application/msword',
+        '.mp4': 'video/mp4',
+        '.mov': 'video/quicktime',
+        '.webm': 'video/webm',
+        '.mkv': 'video/x-matroska',
+        '.avi': 'video/x-msvideo',
+        '.m4v': 'video/x-m4v',
       };
       const mimeType = mimeMap[ext] || 'application/octet-stream';
 
@@ -2048,6 +2100,166 @@ export async function createAppServer() {
       details: 'Cleared uploaded Excel dashboard status summary',
     });
     return res.json({ ok: true });
+  });
+
+  // --- WORK PORTFOLIO: VERBATIM PASTED REPORTS + APPLY/SUBMIT COUNTERS ---
+  async function loadPastedReportsStore(): Promise<PastedReportsStore> {
+    const rows = await db
+      .select()
+      .from(crmSettings)
+      .where(eq(crmSettings.key, PORTFOLIO_REPORTS_SETTINGS_KEY))
+      .limit(1);
+    return sanitizePastedReportsStore(rows[0]?.valueJson);
+  }
+
+  async function savePastedReportsStore(store: PastedReportsStore, actorUid: string): Promise<void> {
+    await db
+      .insert(crmSettings)
+      .values({
+        key: PORTFOLIO_REPORTS_SETTINGS_KEY,
+        valueJson: store as unknown as Record<string, unknown>,
+        updatedByUid: actorUid,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: crmSettings.key,
+        set: {
+          valueJson: store as unknown as Record<string, unknown>,
+          updatedByUid: actorUid,
+          updatedAt: new Date(),
+        },
+      });
+  }
+
+  app.get('/api/portfolio-work', requireAuth, async (req, res) => {
+    const rawPeriod = String(req.query.period || 'daily').toLowerCase();
+    const period: 'daily' | 'weekly' | 'monthly' | 'yearly' =
+      rawPeriod === 'weekly' || rawPeriod === 'monthly' || rawPeriod === 'yearly'
+        ? rawPeriod
+        : 'daily';
+    const todayIso = getTodayIsoDate();
+    const rawDate = String(req.query.date || todayIso).trim();
+    const selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayIso;
+
+    const store = await loadPastedReportsStore();
+    return res.json(
+      buildPortfolioWorkPayload({
+        period,
+        selectedDate,
+        store,
+      })
+    );
+  });
+
+  app.post('/api/portfolio-work/reports', requireAuth, async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawText = String(body.rawText || '');
+    if (!rawText.trim()) {
+      return res.status(400).json({ error: 'Please paste your report text before saving.' });
+    }
+
+    const todayIso = getTodayIsoDate();
+    const parsed = parsePastedWorkReport(rawText);
+    const requestedDate = String(body.date || '').trim();
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+      ? requestedDate
+      : parsed.detectedDate || todayIso;
+
+    const nonNeg = (val: unknown, fallback: number) => {
+      if (val === undefined || val === null || val === '') return fallback;
+      const n = Math.floor(Number(val));
+      return Number.isFinite(n) && n >= 0 ? n : fallback;
+    };
+
+    const onlineApply = nonNeg(body.onlineApply, parsed.onlineApply);
+    const submitted = nonNeg(body.submitted, parsed.submitted);
+    const offlineForm = nonNeg(body.offlineForm, parsed.offlineForm);
+    const resubmitted = nonNeg(body.resubmitted, parsed.resubmitted);
+    const summed = onlineApply + submitted + offlineForm + resubmitted;
+    const totalFile = Math.max(nonNeg(body.totalFile, parsed.totalFile), summed);
+
+    const now = new Date().toISOString();
+    const report = {
+      id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      date,
+      rawText,
+      onlineApply,
+      submitted,
+      offlineForm,
+      resubmitted,
+      totalFile,
+      createdByEmail: req.staffUser!.email,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const store = await loadPastedReportsStore();
+    store.reports.unshift(report);
+    await savePastedReportsStore(store, req.staffUser!.uid);
+    return res.json({ ok: true, report });
+  });
+
+  app.patch('/api/portfolio-work/reports/:id', requireAuth, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const store = await loadPastedReportsStore();
+    const idx = store.reports.findIndex((r) => r.id === id);
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Report not found.' });
+    }
+
+    const existing = store.reports[idx];
+    const nextRawText = typeof body.rawText === 'string' ? body.rawText : existing.rawText;
+    if (!nextRawText.trim()) {
+      return res.status(400).json({ error: 'Report text cannot be empty.' });
+    }
+
+    const parsed = parsePastedWorkReport(nextRawText);
+    const nonNeg = (val: unknown, fallback: number) => {
+      if (val === undefined || val === null || val === '') return fallback;
+      const n = Math.floor(Number(val));
+      return Number.isFinite(n) && n >= 0 ? n : fallback;
+    };
+
+    const requestedDate = String(body.date || '').trim();
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+      ? requestedDate
+      : parsed.detectedDate || existing.date;
+
+    const onlineApply = nonNeg(body.onlineApply, parsed.onlineApply);
+    const submitted = nonNeg(body.submitted, parsed.submitted);
+    const offlineForm = nonNeg(body.offlineForm, parsed.offlineForm);
+    const resubmitted = nonNeg(body.resubmitted, parsed.resubmitted);
+    const summed = onlineApply + submitted + offlineForm + resubmitted;
+    const totalFile = Math.max(nonNeg(body.totalFile, parsed.totalFile), summed);
+
+    const updated = {
+      ...existing,
+      date,
+      rawText: nextRawText,
+      onlineApply,
+      submitted,
+      offlineForm,
+      resubmitted,
+      totalFile,
+      updatedAt: new Date().toISOString(),
+    };
+
+    store.reports[idx] = updated;
+    await savePastedReportsStore(store, req.staffUser!.uid);
+    return res.json({ ok: true, report: updated });
+  });
+
+  app.delete('/api/portfolio-work/reports/:id', requireAuth, async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const store = await loadPastedReportsStore();
+    const before = store.reports.length;
+    store.reports = store.reports.filter((r) => r.id !== id);
+    if (store.reports.length === before) {
+      return res.status(404).json({ error: 'Report not found.' });
+    }
+    await savePastedReportsStore(store, req.staffUser!.uid);
+    return res.json({ ok: true, deletedId: id });
   });
 
   // --- UNIVERSITIES & MAJORS ---
@@ -2933,6 +3145,14 @@ export async function createAppServer() {
         maritalStatus: profileExt.maritalStatus,
         nationality: s.nationality,
         country: profileExt.country,
+        nativeLanguage:
+          profileExt.nativeLanguage ||
+          inferNativeLanguageUppercase(
+            s.nationality,
+            profileExt.country,
+            profileExt.addressCountry,
+            s.placeOfBirth
+          ),
         currentOccupation: profileExt.currentOccupation,
         drugHistory: profileExt.drugHistory || 'NO',
         physicalStatus: profileExt.physicalStatus || 'HEALTHY',
@@ -3027,6 +3247,135 @@ export async function createAppServer() {
         updatedAt: s.updatedAt.toISOString(),
       },
     });
+  });
+
+  // Download auto-filled 5-page Chinese Language Application Form PDF from Student Portfolio
+  app.post('/api/students/:id/application-form-pdf', requireAuth, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid student ID.' });
+    }
+
+    const existing = await db
+      .select()
+      .from(students)
+      .where(and(eq(students.id, id), isNull(students.deletedAt)))
+      .limit(1);
+    if (!existing[0]) {
+      return res.status(404).json({ error: 'Student not found.' });
+    }
+
+    const s = existing[0];
+    const docs = await db
+      .select()
+      .from(studentDocuments)
+      .where(eq(studentDocuments.studentId, id));
+
+    const decryptedAddress = decryptSecret(s.addressEncrypted);
+    const decryptedFatherId = decryptSecret(s.fatherIdEncrypted);
+    const decryptedMotherId = decryptSecret(s.motherIdEncrypted);
+    const profileExt = buildPortfolioProfileFromStudent(s, {
+      address: decryptedAddress,
+      fatherIdOrPassport: decryptedFatherId,
+      motherIdOrPassport: decryptedMotherId,
+    });
+
+    const ov =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const strOv = (k: string, fallback: string) =>
+      typeof ov[k] === 'string' ? (ov[k] as string) : fallback;
+
+    const effectiveAddress =
+      strOv('address', '').trim() ||
+      decryptedAddress.trim() ||
+      buildFallbackAddressFromBirthplace(s.placeOfBirth, profileExt.country || s.nationality).address;
+
+    const photoDoc = pickBestStudentPhotoDoc(docs, profileExt.photoStorageKey);
+    const studentPhotoBuffer = photoDoc
+      ? await fileStorage.getObject(photoDoc.storageKey).catch(() => null)
+      : null;
+
+    const docValidity = Array.isArray(ov.documentValidity)
+      ? (ov.documentValidity as PortfolioExtendedProfile['documentValidity'])
+      : profileExt.documentValidity;
+
+    const hasMedicalDoc = Boolean(
+      docs.some((d) => d.documentType === 'Medical Report' || isMedicalFilename(d.fileName)) ||
+        docValidity?.some((d) => d.docKind === 'medical')
+    );
+    const hasNonCriminalDoc = Boolean(
+      docs.some((d) => d.documentType === 'Non Criminal' || isNonCriminalFilename(d.fileName)) ||
+        docValidity?.some((d) => d.docKind === 'non_criminal')
+    );
+
+    const pdfBytes = await generateFilledPortfolioApplicationPdf({
+      fullName: strOv('fullName', s.fullName),
+      surname: strOv('surname', s.surname),
+      givenName: strOv('givenName', s.givenName),
+      gender: strOv('gender', profileExt.gender),
+      religion: strOv('religion', profileExt.religion),
+      maritalStatus: strOv('maritalStatus', profileExt.maritalStatus),
+      dateOfBirth: strOv('dateOfBirth', s.dateOfBirth),
+      placeOfBirth: strOv('placeOfBirth', s.placeOfBirth),
+      nationality: strOv('nationality', s.nationality),
+      country: strOv('country', profileExt.country),
+      nativeLanguage: strOv('nativeLanguage', profileExt.nativeLanguage || ''),
+      currentOccupation: strOv('currentOccupation', profileExt.currentOccupation || 'STUDENT'),
+      drugHistory: strOv('drugHistory', profileExt.drugHistory || 'NO'),
+      physicalStatus: strOv('physicalStatus', profileExt.physicalStatus || 'HEALTHY'),
+      studentInChina: strOv('studentInChina', profileExt.studentInChina || 'no'),
+      address: effectiveAddress,
+      addressCountry: strOv('addressCountry', profileExt.addressCountry),
+      addressProvince: strOv('addressProvince', profileExt.addressProvince || ''),
+      addressCity: strOv('addressCity', profileExt.addressCity),
+      addressZip: strOv('addressZip', profileExt.addressZip),
+      email: strOv('email', s.email),
+      phone: strOv('phone', s.phone),
+      passportNumber: strOv('passportNumber', s.passportNumber),
+      passportIssueDate: strOv('passportIssueDate', s.passportIssueDate),
+      passportExpiryDate: strOv('passportExpiryDate', s.passportExpiryDate),
+      educationHistory: Array.isArray(ov.educationHistory)
+        ? (ov.educationHistory as EducationHistoryRow[])
+        : profileExt.educationHistory,
+      familyMembers: Array.isArray(ov.familyMembers)
+        ? (ov.familyMembers as FamilyMemberRow[])
+        : profileExt.familyMembers,
+      financialSupport:
+        ov.financialSupport && typeof ov.financialSupport === 'object'
+          ? (ov.financialSupport as FinancialSupportProfile)
+          : profileExt.financialSupport,
+      englishProficiency:
+        ov.englishProficiency !== undefined
+          ? (ov.englishProficiency as EnglishProficiencyRecord | null)
+          : profileExt.englishProficiency,
+      chineseStudyCertificate:
+        ov.chineseStudyCertificate !== undefined
+          ? (ov.chineseStudyCertificate as ChineseStudyCertificateRecord | null)
+          : profileExt.chineseStudyCertificate,
+      chineseVisa:
+        ov.chineseVisa !== undefined
+          ? (ov.chineseVisa as ChineseVisaRecord | null)
+          : profileExt.chineseVisa,
+      documentValidity: docValidity,
+      workExperience: profileExt.workExperience,
+      hasMedicalDoc,
+      hasNonCriminalDoc,
+      studentPhotoBuffer,
+      todayIsoDate: getTodayIsoDate(),
+    });
+
+    const safeBase = (
+      strOv('fullName', '').trim() ||
+      [strOv('surname', s.surname), strOv('givenName', s.givenName)].filter(Boolean).join('_') ||
+      `Student_${id}`
+    )
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    const fileName = `${safeBase || `Student_${id}`}_Application_Form.pdf`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', toUtf8ContentDisposition(fileName));
+    return res.send(Buffer.from(pdfBytes));
   });
 
   app.patch('/api/students/:id', requireAuth, async (req, res) => {
@@ -3190,6 +3539,20 @@ export async function createAppServer() {
       religion: d.religion ?? currentExt.religion,
       maritalStatus: d.maritalStatus ?? currentExt.maritalStatus,
       country: d.country ?? currentExt.country,
+      nativeLanguage: normalizeStoredNativeLanguage(
+        d.nativeLanguage !== undefined
+          ? d.nativeLanguage
+          : d.nationality !== undefined ||
+              d.country !== undefined ||
+              d.addressCountry !== undefined ||
+              d.placeOfBirth !== undefined
+            ? undefined
+            : currentExt.nativeLanguage,
+        d.nationality ?? cur.nationality,
+        d.country ?? currentExt.country,
+        d.addressCountry ?? currentExt.addressCountry,
+        d.placeOfBirth ?? cur.placeOfBirth
+      ),
       currentOccupation: d.currentOccupation ?? currentExt.currentOccupation,
       drugHistory: d.drugHistory ?? currentExt.drugHistory ?? 'NO',
       physicalStatus: d.physicalStatus ?? currentExt.physicalStatus ?? 'HEALTHY',
@@ -4016,6 +4379,13 @@ export async function createAppServer() {
       religion: nextReligion,
       maritalStatus: nextMaritalStatus,
       country: nextCountry,
+      nativeLanguage: normalizeStoredNativeLanguage(
+        currentExt.nativeLanguage || pickFromDocs('nativeLanguage'),
+        nextNationality,
+        nextCountry,
+        nextAddrCountry,
+        nextPlaceOfBirth
+      ),
       currentOccupation: nextOccupation,
       drugHistory: currentExt.drugHistory || pickFromDocs('drugHistory') || 'NO',
       physicalStatus: currentExt.physicalStatus || pickFromDocs('physicalStatus') || 'HEALTHY',
@@ -4362,7 +4732,18 @@ export async function createAppServer() {
       buildFallbackAddressFromBirthplace(s.placeOfBirth, profileExt.country || s.nationality)
         .address;
 
-    const nativeLangInfo = deriveNativeLanguage(profileExt.country || s.nationality);
+    const nativeLangInfo = profileExt.nativeLanguage?.trim()
+      ? resolveNativeLanguageInfo(
+          profileExt.country || s.nationality,
+          s.nationality,
+          profileExt.addressCountry,
+          s.placeOfBirth
+        )
+      : deriveNativeLanguage(s.nationality || profileExt.country || profileExt.addressCountry || s.placeOfBirth);
+    const resolvedPrimaryNativeLang = profileExt.nativeLanguage?.trim()
+      ? profileExt.nativeLanguage.trim().charAt(0).toUpperCase() +
+        profileExt.nativeLanguage.trim().slice(1).toLowerCase()
+      : nativeLangInfo.primary;
     const filteredEduHistory = profileExt.educationHistory.filter((edu) =>
       Boolean(
         edu &&
@@ -4408,7 +4789,7 @@ export async function createAppServer() {
         maritalStatus: profileExt.maritalStatus,
         nationality: s.nationality,
         country: profileExt.country,
-        nativeLanguage: nativeLangInfo.primary,
+        nativeLanguage: resolvedPrimaryNativeLang,
         nativeLanguageCandidates: nativeLangInfo.candidates,
         currentOccupation: profileExt.currentOccupation || 'STUDENT',
         drugHistory: profileExt.drugHistory || 'NO',
@@ -4919,6 +5300,7 @@ export async function createAppServer() {
               religion: exProfile?.religion || ctx.profileExt.religion,
               maritalStatus: exProfile?.maritalStatus || ctx.profileExt.maritalStatus,
               country: exProfile?.country || ctx.profileExt.country,
+              nativeLanguage: exProfile?.nativeLanguage || ctx.profileExt.nativeLanguage,
               currentOccupation: exProfile?.currentOccupation || ctx.profileExt.currentOccupation,
               addressCountry: exProfile?.addressCountry || ctx.profileExt.addressCountry,
               addressCity: exProfile?.addressCity || ctx.profileExt.addressCity,
@@ -5875,2165 +6257,27 @@ export async function createAppServer() {
     });
   });
 
-  // --- UNIVERSITY OFFLINE FORMS (HIGHLIGHT, ANALYZE & AUTO-FILL) ---
-  app.get('/api/offline-forms', requireAuth, async (req, res) => {
-    try {
-      const [rows, trashRows] = await Promise.all([
-        db
-          .select()
-          .from(universityOfflineForms)
-          .where(isNull(universityOfflineForms.deletedAt))
-          .orderBy(desc(universityOfflineForms.updatedAt)),
-        db
-          .select({ id: universityOfflineForms.id })
-          .from(universityOfflineForms)
-          .where(isNotNull(universityOfflineForms.deletedAt)),
-      ]);
-
-      return res.json({
-        trashCount: trashRows.length,
-        forms: rows.map((f) => ({
-          id: f.id,
-          universityId: f.universityId,
-          universityName: f.universityName,
-          majorName: f.majorName || '',
-          formTitle: f.formTitle,
-          fillPrompt: f.fillPrompt || '',
-          fileName: f.fileName,
-          mimeType: f.mimeType,
-          fileFormat: f.fileFormat,
-          storageKey: f.storageKey,
-          fileUrl: `/api/documents/file?key=${encodeURIComponent(f.storageKey)}`,
-          pageCount: f.pageCount,
-          slots: Array.isArray(f.slotsJson) ? f.slotsJson : [],
-          createdByUid: f.createdByUid,
-          createdAt: f.createdAt.toISOString(),
-          updatedAt: f.updatedAt.toISOString(),
-        })),
-      });
-    } catch (err) {
-      console.error('GET /api/offline-forms error:', err);
-      return res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to load offline forms.',
-      });
-    }
-  });
-
-  function shouldAutoReanalyzeDocxSlots(
-    slots: OfflineFormSlot[],
-    fillPrompt?: string,
-    formMeta?: { formTitle?: string; universityName?: string; fileName?: string }
-  ): boolean {
-    if (!Array.isArray(slots) || slots.length < 6) return true;
-    const allowCheckboxes = Boolean(
-      fillPrompt && /(?:checkbox|check\s*box|tick\b|☑|打勾|勾选)/i.test(fillPrompt)
-    );
-    if (
-      !allowCheckboxes &&
-      slots.some((s) => s.mappedFieldKey.startsWith('checkbox'))
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          /months?\s*\/\s*years?|studied\s+in/i.test(
-            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
-          ) && s.mappedFieldKey === 'country'
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          /^(?:address|addr|地址|住址)/i.test((s.docxLabelPrefix || s.detectedLabel || '').trim()) &&
-          s.mappedFieldKey === 'phone'
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          /(?:当前学习|current\s*institution|enrolled\s*\/?\s*employed)/i.test(
-            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
-          ) && s.mappedFieldKey === 'custom'
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          /(?:work\s*experience|工作经历|从事工作|工作单位)/i.test(
-            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
-          ) &&
-          s.mappedFieldKey === 'custom'
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          /(?:tel\s*&\s*e?-?mail|联系电话和邮箱)/i.test(
-            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
-          ) &&
-          (s.mappedFieldKey === 'fatherOccupation' || s.mappedFieldKey === 'motherOccupation')
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some((s) =>
-        /admissions@|gjjyxy@|\.edu\.cn|sjzmc\.cn|百色市|contact\s*information|联系方式/i.test(
-          `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''} ${s.docxTargetText || ''}`
-        )
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          /emergency\s*contact|紧急联系人/i.test(
-            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
-          ) && s.mappedFieldKey.startsWith('referee')
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          (s.mappedFieldKey === 'dateOfBirth' || s.mappedFieldKey === 'passportExpiryDate') &&
-          /(?:月.*日|month.*day.*year)/i.test(
-            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
-          )
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some((s) => s.mappedFieldKey === 'dobMonth') &&
-      !slots.some((s) => s.mappedFieldKey === 'dobDay')
-    ) {
-      return true;
-    }
-    if (
-      slots.some((s) => s.mappedFieldKey === 'passportExpiryMonth') &&
-      !slots.some((s) => s.mappedFieldKey === 'passportNumber')
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          s.mappedFieldKey === 'currentOccupation' &&
-          (s.docxTargetText || '').startsWith('__UNDERSCORE_BLANK__')
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          s.mappedFieldKey === 'custom' &&
-          /(?:if\s*inconsistent|如不一致|日期\s*[:：]?\s*date|申请日期)/i.test(
-            `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
-          )
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some((s) =>
-        /guangzhou|guangdong|广州市越秀区|mmarufbd@|510098/i.test(
-          `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''} ${s.docxTargetText || ''}`
-        )
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          (s.mappedFieldKey === 'gender' || s.mappedFieldKey === 'maritalStatus') &&
-          s.docxReplaceMode !== 'checkbox' &&
-          /:p:\d+$/.test(s.docxLocator || '') &&
-          /(?:男|女|单身|已婚|未婚|male|female|single|married|gender|marital)/i.test(
-            `${s.docxTargetText || ''} ${s.detectedLabel || ''}`
-          )
-      )
-    ) {
-      return true;
-    }
-    if (
-      slots.some(
-        (s) =>
-          /:hl:1$/.test(s.docxLocator || '') &&
-          s.mappedFieldKey === 'country' &&
-          /^country/i.test((s.detectedLabel || '').trim())
-      )
-    ) {
-      return true;
-    }
-    const hasBrokenSlashOrToPrefix = slots.some((s) => {
-      const target = s.docxTargetText || '';
-      const isBlankMarker =
-        target.startsWith('__UNDERLINE_BLANK__') || target.startsWith('__UNDERSCORE_BLANK__');
-      const pref = (s.docxLabelPrefix || '').trim();
-      return (
-        isBlankMarker &&
-        (pref === '/' || /^to$/i.test(pref)) &&
-        typeof s.docxLabelOccurrence !== 'number'
-      );
-    });
-    if (hasBrokenSlashOrToPrefix) {
-      return true;
-    }
-
-    const metaText = `${formMeta?.universityName || ''} ${formMeta?.formTitle || ''} ${formMeta?.fileName || ''}`;
-    const isLnpuMeta = /liaoning|petrochemical|\blnpu\b|辽宁石油化工/i.test(metaText);
-    const hasLnpuLabelClues = slots.some((s) =>
-      /签署日期|study\s+at\s+liaoning|\(\s*parent[\u2019']?s\s*name|（\s*家长姓名|学习时间|学习期限|本人正式授权|护照号/i.test(
-        `${s.detectedLabel || ''} ${s.docxLabelPrefix || ''}`
-      )
-    );
-    const passportCount = slots.filter((s) => s.mappedFieldKey === 'passportNumber').length;
-    const hasStudyStartDay = slots.some((s) => s.mappedFieldKey === 'studyStartDay');
-    const hasFatherId = slots.some((s) => s.mappedFieldKey === 'fatherIdOrPassport');
-    const hasTargetUni = slots.some((s) => s.mappedFieldKey === 'targetUniversity');
-
-    if (
-      slots.some((s) => s.mappedFieldKey === 'fatherNationality') &&
-      slots.some((s) => s.mappedFieldKey === 'sponsorRelation') &&
-      !slots.some((s) => s.mappedFieldKey === 'fatherGender' || s.mappedFieldKey === 'sponsorGenderCheckText') &&
-      slots.filter((s) => s.mappedFieldKey === 'gender').length >= 2
-    ) {
-      return true;
-    }
-    if (
-      isLnpuMeta &&
-      (!hasStudyStartDay || !hasFatherId || hasTargetUni || passportCount >= 4)
-    ) {
-      return true;
-    }
-    if (
-      hasLnpuLabelClues &&
-      (!hasStudyStartDay || !hasFatherId || hasTargetUni || passportCount >= 4)
-    ) {
-      return true;
-    }
-    if (passportCount >= 5 && hasTargetUni) {
-      return true;
-    }
-    return false;
-  }
-
-  app.get('/api/offline-forms/trash', requireAuth, async (_req, res) => {
-    const trashed = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(isNotNull(universityOfflineForms.deletedAt))
-      .orderBy(desc(universityOfflineForms.deletedAt));
-    const nowMs = Date.now();
-    return res.json({
-      forms: trashed.map((f) => {
-        const deletedMs = f.deletedAt ? f.deletedAt.getTime() : nowMs;
-        const elapsedDays = Math.floor((nowMs - deletedMs) / 86400000);
-        return {
-          id: f.id,
-          universityName: f.universityName,
-          formTitle: f.formTitle,
-          fileName: f.fileName,
-          fileFormat: f.fileFormat,
-          deletedAt: (f.deletedAt || new Date()).toISOString(),
-          daysLeft: Math.max(0, 30 - elapsedDays),
-        };
-      }),
-    });
-  });
-
-  app.post('/api/offline-forms/:id/restore', requireAuth, async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'Invalid offline form ID.' });
-    }
-    const found = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(and(eq(universityOfflineForms.id, id), isNotNull(universityOfflineForms.deletedAt)))
-      .limit(1);
-    if (!found[0]) {
-      return res.status(404).json({ error: 'Trashed offline form not found.' });
-    }
-    await db
-      .update(universityOfflineForms)
-      .set({ deletedAt: null, deletedByUid: '', updatedAt: new Date() })
-      .where(eq(universityOfflineForms.id, id));
-    await writeAuditLog({
-      actorUid: req.staffUser!.uid,
-      actorEmail: req.staffUser!.email,
-      action: 'OFFLINE_FORM_RESTORED',
-      entityType: 'offline_form',
-      entityId: String(id),
-      details: `Restored offline form "${found[0].formTitle}" from Trash`,
-    });
-    return res.json({ ok: true, restoredId: id });
-  });
-
-  app.delete('/api/offline-forms/:id/permanent', requireAuth, async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'Invalid offline form ID.' });
-    }
-    const found = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(eq(universityOfflineForms.id, id))
-      .limit(1);
-    if (!found[0]) {
-      return res.status(404).json({ error: 'Offline form not found.' });
-    }
-    await permanentlyPurgeOfflineForms([id]);
-    await writeAuditLog({
-      actorUid: req.staffUser!.uid,
-      actorEmail: req.staffUser!.email,
-      action: 'OFFLINE_FORM_PERMANENT_DELETED',
-      entityType: 'offline_form',
-      entityId: String(id),
-      details: `Permanently purged offline form "${found[0].formTitle}"`,
-    });
-    return res.json({ ok: true, deletedId: id });
-  });
-
-  app.get('/api/offline-forms/:id', requireAuth, async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'Invalid offline form ID.' });
-    }
-    const found = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(and(eq(universityOfflineForms.id, id), isNull(universityOfflineForms.deletedAt)))
-      .limit(1);
-    if (!found[0]) {
-      return res.status(404).json({ error: 'Offline form template not found.' });
-    }
-    const f = found[0];
-    let currentSlots = (Array.isArray(f.slotsJson) ? f.slotsJson : []) as OfflineFormSlot[];
-    let docxBlocks = undefined;
-    if (f.fileFormat === 'docx') {
-      try {
-        const buf = await fileStorage.getObject(f.storageKey);
-        const parsed = await parseDocxFormStructure(buf);
-        docxBlocks = parsed.blocks;
-        if (
-          shouldAutoReanalyzeDocxSlots(currentSlots, f.fillPrompt || undefined, {
-            formTitle: f.formTitle,
-            universityName: f.universityName,
-            fileName: f.fileName,
-          })
-        ) {
-          const detected = await autoDetectOfflineFormSpotsWithAI({
-            fileFormat: 'docx',
-            fileBuffer: buf,
-            mimeType: f.mimeType,
-            fileName: f.fileName,
-            fillPrompt: f.fillPrompt || undefined,
-          });
-          if (detected.length > 0) {
-            currentSlots = detected;
-            await db
-              .update(universityOfflineForms)
-              .set({ slotsJson: detected, updatedAt: new Date() })
-              .where(eq(universityOfflineForms.id, f.id));
-          }
-        }
-      } catch (err) {
-        console.warn('Unable to parse DOCX blocks for offline form', id, err);
-      }
-    }
-    return res.json({
-      form: {
-        id: f.id,
-        universityId: f.universityId,
-        universityName: f.universityName,
-        majorName: f.majorName || '',
-        formTitle: f.formTitle,
-        fillPrompt: f.fillPrompt || '',
-        fileName: f.fileName,
-        mimeType: f.mimeType,
-        fileFormat: f.fileFormat,
-        storageKey: f.storageKey,
-        fileUrl: `/api/documents/file?key=${encodeURIComponent(f.storageKey)}`,
-        pageCount: f.pageCount,
-        slots: currentSlots,
-        docxBlocks,
-        createdByUid: f.createdByUid,
-        createdAt: f.createdAt.toISOString(),
-        updatedAt: f.updatedAt.toISOString(),
-      },
-    });
-  });
-
-  const resolveOfflineFormUploadTargets = async (
-    universityIdRaw: number,
-    universityNameRaw: string,
-    majorNameRaw: string
-  ): Promise<{ universityId: number | null; universityName: string; majorName: string }> => {
-    let universityId: number | null =
-      Number.isInteger(universityIdRaw) && universityIdRaw > 0 ? universityIdRaw : null;
-    let universityName = universityNameRaw.trim();
-    if (universityId && !universityName) {
-      const uRow = await db
-        .select()
-        .from(universities)
-        .where(eq(universities.id, universityId))
-        .limit(1);
-      if (uRow[0]) universityName = uRow[0].name;
-    }
-    if (!universityName) {
-      universityName = 'General University';
-    }
-
-    if (!universityId && universityName !== 'General University') {
-      const existingUni = await db
-        .select()
-        .from(universities)
-        .where(ilike(universities.name, universityName))
-        .limit(1);
-      if (existingUni[0]) {
-        universityId = existingUni[0].id;
-        universityName = existingUni[0].name;
-      } else {
-        const [newUni] = await db
-          .insert(universities)
-          .values({ name: universityName, country: 'China' })
-          .onConflictDoNothing()
-          .returning();
-        if (newUni) {
-          universityId = newUni.id;
-          universityName = newUni.name;
-        } else {
-          const fallbackUni = await db
-            .select()
-            .from(universities)
-            .where(ilike(universities.name, universityName))
-            .limit(1);
-          if (fallbackUni[0]) {
-            universityId = fallbackUni[0].id;
-            universityName = fallbackUni[0].name;
-          }
-        }
-      }
-    }
-
-    const majorName = majorNameRaw.trim();
-    if (majorName) {
-      const existingMaj = await db
-        .select()
-        .from(majors)
-        .where(ilike(majors.name, majorName))
-        .limit(1);
-      if (!existingMaj[0]) {
-        await db
-          .insert(majors)
-          .values({ name: majorName, degreeLevel: 'Bachelor' })
-          .onConflictDoNothing();
-      }
-    }
-
-    return { universityId, universityName, majorName };
-  };
-
-  const processAndSaveOfflineFormFile = async (params: {
-    file: Express.Multer.File;
-    universityId: number | null;
-    universityName: string;
-    majorName: string;
-    fillPrompt: string;
-    formTitle: string;
-    actorUid: string;
-    actorEmail: string;
-  }) => {
-    const {
-      file,
-      universityId,
-      universityName,
-      majorName,
-      fillPrompt,
-      formTitle,
-      actorUid,
-      actorEmail,
-    } = params;
-
-    const ext = path.extname(file.originalname).toLowerCase();
-    if (!['.doc', '.docx', '.pdf', '.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
-      const err = new Error(
-        `Unsupported format for "${file.originalname}". Supported formats: .doc, .docx, .pdf, .jpg, .png, .webp.`
-      ) as Error & { statusCode?: number };
-      err.statusCode = 400;
-      throw err;
-    }
-
-    const avCheck = await scanFileForViruses(file.buffer, file.originalname);
-    if (!avCheck.clean) {
-      const err = new Error(avCheck.reason || 'File rejected by safety check.') as Error & {
-        statusCode?: number;
-      };
-      err.statusCode = 400;
-      throw err;
-    }
-
-    let normalized;
-    try {
-      normalized = await normalizeUploadedOfflineFormBuffer({
-        fileBuffer: file.buffer,
-        fileName: file.originalname,
-        mimeType: file.mimetype || 'application/octet-stream',
-      });
-    } catch (e) {
-      const err = new Error(
-        e instanceof Error
-          ? e.message
-          : 'Unsupported Word format. Please Save As .docx and upload again.'
-      ) as Error & { statusCode?: number };
-      err.statusCode = 400;
-      throw err;
-    }
-
-    const workingBuffer = normalized.buffer;
-    const workingFileName = normalized.fileName;
-    const workingMimeType = normalized.mimeType;
-    const fileFormat = normalized.fileFormat;
-
-    let pageCount = 1;
-    let initialSlots: OfflineFormSlot[] = [];
-    let docxBlocks = undefined;
-
-    if (fileFormat === 'pdf') {
-      try {
-        const pdfDoc = await PDFDocument.load(workingBuffer, { ignoreEncryption: true });
-        pageCount = Math.max(1, pdfDoc.getPageCount());
-      } catch {
-        pageCount = 1;
-      }
-      if (!fillPrompt) {
-        try {
-          initialSlots = await extractYellowHighlightsFromPdf(workingBuffer);
-        } catch {
-          initialSlots = [];
-        }
-      }
-    } else if (fileFormat === 'docx') {
-      try {
-        const parsedDocx = await parseDocxFormStructure(workingBuffer);
-        docxBlocks = parsedDocx.blocks;
-        initialSlots = parsedDocx.suggestedSlots;
-      } catch (e) {
-        const err = new Error(
-          e instanceof Error
-            ? e.message
-            : 'Unable to read Word form structure. Ensure it is a valid .doc or .docx file.'
-        ) as Error & { statusCode?: number };
-        err.statusCode = 400;
-        throw err;
-      }
-    }
-
-    if (fileFormat === 'docx' || fillPrompt || initialSlots.length === 0) {
-      try {
-        const aiSlots = await autoDetectOfflineFormSpotsWithAI({
-          fileFormat,
-          fileBuffer: workingBuffer,
-          mimeType: workingMimeType,
-          fileName: workingFileName,
-          fillPrompt: fillPrompt || undefined,
-        });
-        if (aiSlots.length > 0) {
-          initialSlots = aiSlots;
-        }
-      } catch (e) {
-        console.warn('Offline form AI detection fallback:', e);
-      }
-    }
-
-    initialSlots = applyPermanentOfflineFormRulesToSlots(
-      initialSlots,
-      fillPrompt || undefined
-    );
-
-    const stored = await fileStorage.putObject(workingBuffer, workingFileName, 'offline-forms');
-
-    const [created] = await db
-      .insert(universityOfflineForms)
-      .values({
-        universityId,
-        universityName,
-        majorName,
-        formTitle,
-        fillPrompt,
-        fileName: workingFileName,
-        mimeType: workingMimeType,
-        fileFormat,
-        storageKey: stored.storageKey,
-        pageCount,
-        slotsJson: initialSlots,
-        createdByUid: actorUid,
-      })
-      .returning();
-
-    await writeAuditLog({
-      actorUid,
-      actorEmail,
-      action: 'OFFLINE_FORM_UPLOADED',
-      entityType: 'offline_form',
-      entityId: String(created.id),
-      details: `Uploaded offline form "${formTitle}" (${fileFormat.toUpperCase()}) for ${universityName}`,
-    });
-
-    return {
-      id: created.id,
-      universityId: created.universityId,
-      universityName: created.universityName,
-      majorName: created.majorName || '',
-      formTitle: created.formTitle,
-      fillPrompt: created.fillPrompt || '',
-      fileName: created.fileName,
-      mimeType: created.mimeType,
-      fileFormat: created.fileFormat,
-      storageKey: created.storageKey,
-      fileUrl: `/api/documents/file?key=${encodeURIComponent(created.storageKey)}`,
-      pageCount: created.pageCount,
-      slots: initialSlots,
-      docxBlocks,
-      createdByUid: created.createdByUid,
-      createdAt: created.createdAt.toISOString(),
-      updatedAt: created.updatedAt.toISOString(),
-    };
-  };
-
-  app.post(
-    '/api/offline-forms/upload',
+  registerOfflineFormRoutes(app, {
     requireAuth,
-    upload.single('file'),
-    async (req, res) => {
-      try {
-        const file = req.file;
-        if (!file) {
-          return res.status(400).json({
-            error: 'Upload a University Offline Application Form (.docx, .pdf, .jpg, or .png).',
-          });
-        }
-
-        const targets = await resolveOfflineFormUploadTargets(
-          Number(req.body?.universityId),
-          String(req.body?.universityName || ''),
-          String(req.body?.majorName || '')
-        );
-        const fillPrompt = String(req.body?.fillPrompt || '').trim();
-        const cleanedBaseName = path.basename(
-          file.originalname,
-          path.extname(file.originalname)
-        ).trim();
-        const formTitle =
-          String(req.body?.formTitle || '').trim() ||
-          cleanedBaseName ||
-          `${targets.universityName} Offline Application Form`;
-
-        const form = await processAndSaveOfflineFormFile({
-          file,
-          universityId: targets.universityId,
-          universityName: targets.universityName,
-          majorName: targets.majorName,
-          fillPrompt,
-          formTitle,
-          actorUid: req.staffUser!.uid,
-          actorEmail: req.staffUser!.email,
-        });
-
-        return res.status(201).json({ form });
-      } catch (err) {
-        const statusCode =
-          err && typeof err === 'object' && 'statusCode' in err && Number((err as { statusCode?: number }).statusCode) === 400
-            ? 400
-            : 500;
-        if (statusCode === 500) {
-          console.error('POST /api/offline-forms/upload error:', err);
-        }
-        return res.status(statusCode).json({
-          error: err instanceof Error ? err.message : 'Failed to upload offline form.',
-        });
-      }
-    }
-  );
-
-  app.post(
-    '/api/offline-forms/upload-batch',
-    requireAuth,
-    upload.array('files', 25),
-    async (req, res) => {
-      try {
-        const files = (Array.isArray(req.files) ? req.files : []) as Express.Multer.File[];
-        if (files.length === 0) {
-          return res.status(400).json({
-            error: 'Upload at least one University Offline Application Form (.doc, .docx, .pdf, or image).',
-          });
-        }
-
-        const targets = await resolveOfflineFormUploadTargets(
-          Number(req.body?.universityId),
-          String(req.body?.universityName || ''),
-          String(req.body?.majorName || '')
-        );
-        const fillPrompt = String(req.body?.fillPrompt || '').trim();
-        let customTitles: string[] = [];
-        if (typeof req.body?.formTitles === 'string' && req.body.formTitles.trim()) {
-          try {
-            const parsed = JSON.parse(req.body.formTitles);
-            if (Array.isArray(parsed)) {
-              customTitles = parsed.map((v) => (typeof v === 'string' ? v.trim() : ''));
-            }
-          } catch {
-            customTitles = [];
-          }
-        }
-
-        const savedForms = [];
-        const errors: Array<{ fileName: string; error: string }> = [];
-
-        for (let i = 0; i < files.length; i++) {
-          const f = files[i];
-          const cleanedBaseName = path.basename(
-            f.originalname,
-            path.extname(f.originalname)
-          ).trim();
-          const formTitle =
-            customTitles[i] ||
-            cleanedBaseName ||
-            `${targets.universityName} Form ${i + 1}`;
-          try {
-            const saved = await processAndSaveOfflineFormFile({
-              file: f,
-              universityId: targets.universityId,
-              universityName: targets.universityName,
-              majorName: targets.majorName,
-              fillPrompt,
-              formTitle,
-              actorUid: req.staffUser!.uid,
-              actorEmail: req.staffUser!.email,
-            });
-            savedForms.push(saved);
-          } catch (fileErr) {
-            errors.push({
-              fileName: f.originalname,
-              error: fileErr instanceof Error ? fileErr.message : 'Failed to upload file.',
-            });
-          }
-        }
-
-        if (savedForms.length === 0 && errors.length > 0) {
-          return res.status(400).json({
-            error: errors[0].error,
-            forms: [],
-            errors,
-          });
-        }
-
-        return res.status(201).json({
-          forms: savedForms,
-          errors,
-        });
-      } catch (err) {
-        console.error('POST /api/offline-forms/upload-batch error:', err);
-        return res.status(500).json({
-          error: err instanceof Error ? err.message : 'Failed to upload university forms.',
-        });
-      }
-    }
-  );
-
-  app.post('/api/offline-forms/:id/auto-detect', requireAuth, async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'Invalid offline form ID.' });
-    }
-    const found = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(eq(universityOfflineForms.id, id))
-      .limit(1);
-    if (!found[0]) {
-      return res.status(404).json({ error: 'Offline form not found.' });
-    }
-    const f = found[0];
-    try {
-      const buf = await fileStorage.getObject(f.storageKey);
-      const effectivePrompt =
-        typeof req.body?.fillPrompt === 'string'
-          ? req.body.fillPrompt.trim() || undefined
-          : f.fillPrompt || undefined;
-      const detectedSlots = applyPermanentOfflineFormRulesToSlots(
-        await autoDetectOfflineFormSpotsWithAI({
-          fileFormat: f.fileFormat as 'docx' | 'pdf' | 'image',
-          fileBuffer: buf,
-          mimeType: f.mimeType,
-          fileName: f.fileName,
-          fillPrompt: effectivePrompt,
-        }),
-        effectivePrompt
-      );
-
-      await db
-        .update(universityOfflineForms)
-        .set({ slotsJson: detectedSlots, updatedAt: new Date() })
-        .where(eq(universityOfflineForms.id, id));
-
-      await writeAuditLog({
-        actorUid: req.staffUser!.uid,
-        actorEmail: req.staffUser!.email,
-        action: 'OFFLINE_FORM_AUTO_DETECTED',
-        entityType: 'offline_form',
-        entityId: String(id),
-        details: `Re-analyzed "${f.formTitle}" (${detectedSlots.length} field(s))`,
-      });
-
-      return res.json({ slots: detectedSlots });
-    } catch (err) {
-      return res.status(500).json({
-        error: err instanceof Error ? err.message : 'AI blank spot detection failed.',
-      });
-    }
+    requireAdmin,
+    upload,
+    scanFileForViruses,
+    writeAuditLog,
+    buildPortfolioProfileFromStudent,
+    findMatchingOfflineFormsForUniversity,
+    permanentlyPurgeOfflineForms,
   });
 
-  app.post('/api/offline-forms/:id/analyze', requireAuth, async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'Invalid offline form ID.' });
-    }
-    const found = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(eq(universityOfflineForms.id, id))
-      .limit(1);
-    if (!found[0]) {
-      return res.status(404).json({ error: 'Offline form not found.' });
-    }
-    const f = found[0];
-    const incomingSlots = Array.isArray(req.body?.slots)
-      ? (req.body.slots as OfflineFormSlot[])
-      : (f.slotsJson as OfflineFormSlot[]);
-
-    if (!Array.isArray(incomingSlots) || incomingSlots.length === 0) {
-      return res.status(400).json({
-        error: 'Highlight at least one blank spot/box on the form before analyzing.',
-      });
-    }
-
-    try {
-      const buf = await fileStorage.getObject(f.storageKey);
-      let docxPlainText: string | undefined;
-      if (f.fileFormat === 'docx') {
-        const parsed = await parseDocxFormStructure(buf);
-        docxPlainText = parsed.plainTextSummary;
-      }
-
-      const analyzedPrompt =
-        typeof req.body?.fillPrompt === 'string' ? req.body.fillPrompt : f.fillPrompt || undefined;
-      const analyzedSlots = applyPermanentOfflineFormRulesToSlots(
-        await analyzeOfflineFormSlotsWithAI({
-          fileFormat: f.fileFormat as 'docx' | 'pdf' | 'image',
-          fileBuffer: buf,
-          mimeType: f.mimeType,
-          fileName: f.fileName,
-          slots: incomingSlots,
-          docxPlainText,
-          fillPrompt: analyzedPrompt,
-        }),
-        analyzedPrompt
-      );
-
-      await db
-        .update(universityOfflineForms)
-        .set({ slotsJson: analyzedSlots, updatedAt: new Date() })
-        .where(eq(universityOfflineForms.id, id));
-
-      await writeAuditLog({
-        actorUid: req.staffUser!.uid,
-        actorEmail: req.staffUser!.email,
-        action: 'OFFLINE_FORM_ANALYZED',
-        entityType: 'offline_form',
-        entityId: String(id),
-        details: `Analyzed ${analyzedSlots.length} highlighted field(s) for ${f.universityName}`,
-      });
-
-      return res.json({ slots: analyzedSlots });
-    } catch (err) {
-      return res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to analyze highlighted boxes.',
-      });
-    }
-  });
-
-  app.patch('/api/offline-forms/:id', requireAuth, requireAdmin, async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'Invalid offline form ID.' });
-    }
-    const schema = z.object({
-      formTitle: z.string().trim().min(1).max(200).optional(),
-      universityName: z.string().trim().min(1).max(200).optional(),
-      majorName: z.string().trim().max(200).optional(),
-      fillPrompt: z.string().max(4000).optional(),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: 'Invalid offline form update.' });
-    }
-    const found = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(eq(universityOfflineForms.id, id))
-      .limit(1);
-    if (!found[0]) {
-      return res.status(404).json({ error: 'Offline form not found.' });
-    }
-    const d = parsed.data;
-    let nextUniId = found[0].universityId;
-    if (d.universityName && d.universityName !== found[0].universityName) {
-      const uniMatch = await db
-        .select()
-        .from(universities)
-        .where(ilike(universities.name, d.universityName))
-        .limit(1);
-      nextUniId = uniMatch[0]?.id ?? null;
-    }
-
-    const [updated] = await db
-      .update(universityOfflineForms)
-      .set({
-        formTitle: d.formTitle ?? found[0].formTitle,
-        universityName: d.universityName ?? found[0].universityName,
-        universityId: nextUniId,
-        majorName: d.majorName !== undefined ? d.majorName : found[0].majorName,
-        fillPrompt: d.fillPrompt !== undefined ? d.fillPrompt : found[0].fillPrompt,
-        updatedAt: new Date(),
-      })
-      .where(eq(universityOfflineForms.id, id))
-      .returning();
-
-    await writeAuditLog({
-      actorUid: req.staffUser!.uid,
-      actorEmail: req.staffUser!.email,
-      action: 'OFFLINE_FORM_UPDATED',
-      entityType: 'offline_form',
-      entityId: String(id),
-      details: `Updated offline form "${updated.formTitle}" for ${updated.universityName}`,
-    });
-
-    return res.json({ ok: true, form: updated });
-  });
-
-  app.put('/api/offline-forms/:id/slots', requireAuth, async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'Invalid offline form ID.' });
-    }
-    const slots = Array.isArray(req.body?.slots) ? (req.body.slots as OfflineFormSlot[]) : [];
-    const nextUniversityName =
-      typeof req.body?.universityName === 'string' && req.body.universityName.trim()
-        ? req.body.universityName.trim()
-        : undefined;
-    const nextFormTitle =
-      typeof req.body?.formTitle === 'string' && req.body.formTitle.trim()
-        ? req.body.formTitle.trim()
-        : undefined;
-    const nextFillPrompt =
-      typeof req.body?.fillPrompt === 'string' ? req.body.fillPrompt.trim() : undefined;
-
-    await db
-      .update(universityOfflineForms)
-      .set({
-        slotsJson: slots,
-        ...(nextUniversityName ? { universityName: nextUniversityName } : {}),
-        ...(nextFormTitle ? { formTitle: nextFormTitle } : {}),
-        ...(nextFillPrompt !== undefined ? { fillPrompt: nextFillPrompt } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(universityOfflineForms.id, id));
-
-    return res.json({ ok: true, slots });
-  });
-
-  app.post('/api/offline-forms/delete-bundle', requireAuth, async (req, res) => {
-    const schema = z.object({
-      formIds: z.array(z.number().int().positive()).min(1).max(100),
-      permanent: z.boolean().optional(),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: 'Valid formIds array is required.' });
-    }
-    const found = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(inArray(universityOfflineForms.id, parsed.data.formIds));
-
-    if (found.length === 0) {
-      return res.status(404).json({ error: 'No matching offline forms found.' });
-    }
-
-    const idsToDelete = found.map((f) => f.id);
-    const permanent = parsed.data.permanent === true || req.query.permanent === 'true';
-
-    if (permanent) {
-      await permanentlyPurgeOfflineForms(idsToDelete);
-    } else {
-      await db
-        .update(universityOfflineForms)
-        .set({ deletedAt: new Date(), deletedByUid: req.staffUser!.uid })
-        .where(inArray(universityOfflineForms.id, idsToDelete));
-    }
-
-    await writeAuditLog({
-      actorUid: req.staffUser!.uid,
-      actorEmail: req.staffUser!.email,
-      action: permanent ? 'OFFLINE_FORM_BUNDLE_PERMANENT_DELETED' : 'OFFLINE_FORM_BUNDLE_TRASHED',
-      entityType: 'offline_form',
-      entityId: idsToDelete.join(','),
-      details: `${permanent ? 'Permanently deleted' : 'Moved to Trash (30d)'} ${found.length} offline form(s) for ${found[0].universityName}`,
-    });
-
-    return res.json({ ok: true, deletedIds: idsToDelete, softDeleted: !permanent });
-  });
-
-  app.delete('/api/offline-forms/:id', requireAuth, async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'Invalid offline form ID.' });
-    }
-    const found = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(eq(universityOfflineForms.id, id))
-      .limit(1);
-    if (!found[0]) {
-      return res.status(404).json({ error: 'Offline form not found.' });
-    }
-    const permanent = req.query.permanent === 'true';
-    if (permanent) {
-      await permanentlyPurgeOfflineForms([id]);
-    } else {
-      await db
-        .update(universityOfflineForms)
-        .set({ deletedAt: new Date(), deletedByUid: req.staffUser!.uid })
-        .where(eq(universityOfflineForms.id, id));
-    }
-    await writeAuditLog({
-      actorUid: req.staffUser!.uid,
-      actorEmail: req.staffUser!.email,
-      action: permanent ? 'OFFLINE_FORM_PERMANENT_DELETED' : 'OFFLINE_FORM_TRASHED',
-      entityType: 'offline_form',
-      entityId: String(id),
-      details: `${permanent ? 'Permanently deleted' : 'Moved to Trash (30d)'} offline form "${found[0].formTitle}" (${found[0].fileName}) for ${found[0].universityName}`,
-    });
-    return res.json({ ok: true, softDeleted: !permanent });
-  });
-
-  app.post('/api/offline-forms/:id/fill-preview', requireAuth, async (req, res) => {
-    const formId = Number(req.params.id);
-    const studentId = Number(req.body?.studentId);
-    if (!Number.isInteger(formId) || formId <= 0 || !Number.isInteger(studentId) || studentId <= 0) {
-      return res.status(400).json({ error: 'Valid offline form ID and student ID are required.' });
-    }
-
-    const [formRows, studentRows, appRows] = await Promise.all([
-      db
-        .select()
-        .from(universityOfflineForms)
-        .where(and(eq(universityOfflineForms.id, formId), isNull(universityOfflineForms.deletedAt)))
-        .limit(1),
-      db
-        .select()
-        .from(students)
-        .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
-        .limit(1),
-      db
-        .select()
-        .from(applications)
-        .where(eq(applications.studentId, studentId))
-        .orderBy(desc(applications.createdAt)),
-    ]);
-
-    if (!formRows[0]) return res.status(404).json({ error: 'Offline form template not found.' });
-    if (!studentRows[0]) return res.status(404).json({ error: 'Student portfolio not found.' });
-
-    const f = formRows[0];
-    const s = studentRows[0];
-    let slots = (Array.isArray(f.slotsJson) ? f.slotsJson : []) as OfflineFormSlot[];
-    if (
-      f.fileFormat === 'docx' &&
-      shouldAutoReanalyzeDocxSlots(slots, f.fillPrompt || undefined, {
-        formTitle: f.formTitle,
-        universityName: f.universityName,
-        fileName: f.fileName,
-      })
-    ) {
-      try {
-        const buf = await fileStorage.getObject(f.storageKey);
-        const detected = await autoDetectOfflineFormSpotsWithAI({
-          fileFormat: 'docx',
-          fileBuffer: buf,
-          mimeType: f.mimeType,
-          fileName: f.fileName,
-          fillPrompt: f.fillPrompt || undefined,
-        });
-        if (detected.length > 0) {
-          slots = detected;
-          await db
-            .update(universityOfflineForms)
-            .set({ slotsJson: detected, updatedAt: new Date() })
-            .where(eq(universityOfflineForms.id, f.id));
-        }
-      } catch (err) {
-        console.warn(`Fill-preview DOCX auto-upgrade failed for form ${f.id}:`, err);
-      }
-    }
-    if (slots.length === 0) {
-      return res.status(400).json({
-        error: 'This offline form has no highlighted boxes yet. Highlight and analyze fields first.',
-      });
-    }
-
-    const decryptedAddress = decryptSecret(s.addressEncrypted);
-    const decryptedFatherId = decryptSecret(s.fatherIdEncrypted);
-    const decryptedMotherId = decryptSecret(s.motherIdEncrypted);
-    const profileExt = buildPortfolioProfileFromStudent(s, {
-      address: decryptedAddress,
-      fatherIdOrPassport: decryptedFatherId,
-      motherIdOrPassport: decryptedMotherId,
-    });
-
-    const effectiveAddress =
-      decryptedAddress.trim() ||
-      buildFallbackAddressFromBirthplace(s.placeOfBirth, profileExt.country || s.nationality).address;
-
-    const matchingApp =
-      appRows.find((a) =>
-        f.universityId
-          ? a.universityId === f.universityId
-          : a.universityName.toLowerCase().includes(f.universityName.toLowerCase())
-      ) || appRows[0];
-
-    const valuesBySlotId = await resolveOfflineFormValuesForStudent(
-      slots,
-      {
-        fullName: s.fullName,
-        surname: s.surname,
-        givenName: s.givenName,
-        passportNumber: s.passportNumber,
-        passportIssueDate: s.passportIssueDate,
-        passportExpiryDate: s.passportExpiryDate,
-        nationality: s.nationality,
-        placeOfBirth: s.placeOfBirth,
-        dateOfBirth: s.dateOfBirth,
-        phone: s.phone,
-        email: s.email,
-        address: effectiveAddress,
-        profileExt,
-        targetUniversity: matchingApp?.universityName || f.universityName,
-        targetMajor: matchingApp?.majorName || f.majorName || '',
-      },
-      undefined,
-      f.fillPrompt || undefined
-    );
-
-    return res.json({
-      valuesBySlotId,
-      studentName: s.fullName,
-      passportNumber: s.passportNumber,
-    });
-  });
-
-  app.post('/api/offline-forms/:id/download-filled', requireAuth, async (req, res) => {
-    const formId = Number(req.params.id);
-    const studentId = Number(req.body?.studentId);
-    if (!Number.isInteger(formId) || formId <= 0 || !Number.isInteger(studentId) || studentId <= 0) {
-      return res.status(400).json({ error: 'Valid offline form ID and student ID are required.' });
-    }
-
-    const [formRows, studentRows] = await Promise.all([
-      db
-        .select()
-        .from(universityOfflineForms)
-        .where(and(eq(universityOfflineForms.id, formId), isNull(universityOfflineForms.deletedAt)))
-        .limit(1),
-      db
-        .select()
-        .from(students)
-        .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
-        .limit(1),
-    ]);
-    if (!formRows[0]) return res.status(404).json({ error: 'Offline form template not found.' });
-    if (!studentRows[0]) return res.status(404).json({ error: 'Student portfolio not found.' });
-
-    const f = formRows[0];
-    const s = studentRows[0];
-    let slots = (Array.isArray(f.slotsJson) ? f.slotsJson : []) as OfflineFormSlot[];
-    const valuesBySlotId = (req.body?.valuesBySlotId || {}) as Record<string, string>;
-
-    try {
-      const [origBuf, studentDocs] = await Promise.all([
-        fileStorage.getObject(f.storageKey),
-        db.select().from(studentDocuments).where(eq(studentDocuments.studentId, studentId)),
-      ]);
-      if (
-        f.fileFormat === 'docx' &&
-        shouldAutoReanalyzeDocxSlots(slots, f.fillPrompt || undefined, {
-          formTitle: f.formTitle,
-          universityName: f.universityName,
-          fileName: f.fileName,
-        })
-      ) {
-        try {
-          const detected = await autoDetectOfflineFormSpotsWithAI({
-            fileFormat: 'docx',
-            fileBuffer: origBuf,
-            mimeType: f.mimeType,
-            fileName: f.fileName,
-            fillPrompt: f.fillPrompt || undefined,
-          });
-          if (detected.length > 0) {
-            slots = detected;
-            await db
-              .update(universityOfflineForms)
-              .set({ slotsJson: detected, updatedAt: new Date() })
-              .where(eq(universityOfflineForms.id, f.id));
-          }
-        } catch (err) {
-          console.warn(`Download-filled DOCX auto-upgrade failed for form ${f.id}:`, err);
-        }
-      }
-
-      let studentPhotoBuffer: Buffer | null = null;
-      const needsPhoto = slots.some((sl) => sl.mappedFieldKey === 'studentPhoto');
-      if (needsPhoto) {
-        const sJson = (s.resolvedFieldsJson || {}) as Record<string, unknown>;
-        const sExt = (sJson._portfolioProfile || {}) as { photoStorageKey?: string };
-        const photoDoc = pickBestStudentPhotoDoc(studentDocs, sExt.photoStorageKey);
-        if (photoDoc) {
-          studentPhotoBuffer = await fileStorage.getObject(photoDoc.storageKey).catch(() => null);
-        }
-      }
-
-      const rendered = await renderFilledOfflineFormBuffer({
-        fileFormat: f.fileFormat as 'docx' | 'pdf' | 'image',
-        fileBuffer: origBuf,
-        mimeType: f.mimeType,
-        slots,
-        valuesBySlotId,
-        studentPhotoBuffer,
-      });
-
-      await writeAuditLog({
-        actorUid: req.staffUser!.uid,
-        actorEmail: req.staffUser!.email,
-        action: 'OFFLINE_FORM_FILLED',
-        entityType: 'student',
-        entityId: String(studentId),
-        details: `Generated filled ${rendered.downloadExt.toUpperCase()} offline form "${f.formTitle}" for ${s.fullName}`,
-      });
-
-      const safeStudent = s.fullName.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 32) || `Student_${s.id}`;
-      const safeUni = f.universityName.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 32) || 'University';
-      res.setHeader('Content-Type', rendered.mimeType);
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="FILLED_${safeStudent}_${safeUni}.${rendered.downloadExt}"`
-      );
-      return res.send(rendered.buffer);
-    } catch (err) {
-      return res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to generate filled offline form.',
-      });
-    }
-  });
-
-  app.post('/api/offline-forms/parse-text', requireAuth, async (req, res) => {
-    const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText : '';
-    const targetKeys = Array.isArray(req.body?.targetKeys)
-      ? req.body.targetKeys.filter((k: unknown): k is string => typeof k === 'string')
-      : [];
-    if (!rawText.trim()) {
-      return res.status(400).json({ error: 'Paste student information text first.' });
-    }
-    try {
-      const fields = await parseQuickTextToOfflineFieldValues(rawText, targetKeys);
-      return res.json({ fields });
-    } catch (err) {
-      return res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to extract information from text.',
-      });
-    }
-  });
-
-  app.post('/api/offline-forms/inspect-bundle', requireAuth, async (req, res) => {
-    const rawFormIds = Array.isArray(req.body?.formIds) ? req.body.formIds : [];
-    const formIds = rawFormIds
-      .map((id: unknown) => Number(id))
-      .filter((id: number) => Number.isInteger(id) && id > 0);
-    const studentId = req.body?.studentId ? Number(req.body.studentId) : undefined;
-
-    if (formIds.length === 0) {
-      return res.status(400).json({ error: 'At least one offline form ID is required.' });
-    }
-
-    const formRows = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(and(inArray(universityOfflineForms.id, formIds), isNull(universityOfflineForms.deletedAt)))
-      .orderBy(asc(universityOfflineForms.id));
-
-    if (formRows.length === 0) {
-      return res.status(404).json({ error: 'Offline form template(s) not found.' });
-    }
-
-    let baseCtx: ReturnType<typeof createEmptyStudentFillContext> | undefined;
-    let hasStudentPhoto = false;
-    let studentName = '';
-    let passportNumber = '';
-
-    if (studentId && Number.isInteger(studentId) && studentId > 0) {
-      const [studentRows, appRows, docs] = await Promise.all([
-        db
-          .select()
-          .from(students)
-          .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
-          .limit(1),
-        db
-          .select()
-          .from(applications)
-          .where(eq(applications.studentId, studentId))
-          .orderBy(desc(applications.createdAt)),
-        db.select().from(studentDocuments).where(eq(studentDocuments.studentId, studentId)),
-      ]);
-
-      const s = studentRows[0];
-      if (!s) {
-        return res.status(404).json({ error: 'Student portfolio not found.' });
-      }
-
-      studentName = s.fullName;
-      passportNumber = s.passportNumber;
-
-      const decryptedAddress = decryptSecret(s.addressEncrypted);
-      const decryptedFatherId = decryptSecret(s.fatherIdEncrypted);
-      const decryptedMotherId = decryptSecret(s.motherIdEncrypted);
-      const profileExt = buildPortfolioProfileFromStudent(s, {
-        address: decryptedAddress,
-        fatherIdOrPassport: decryptedFatherId,
-        motherIdOrPassport: decryptedMotherId,
-      });
-
-      const primaryUni = formRows[0];
-      const matchingApp =
-        appRows.find((a) =>
-          primaryUni.universityId
-            ? a.universityId === primaryUni.universityId
-            : a.universityName.toLowerCase().includes(primaryUni.universityName.toLowerCase())
-        ) || appRows[0];
-
-      const photoDoc = pickBestStudentPhotoDoc(docs, profileExt.photoStorageKey);
-      hasStudentPhoto = Boolean(photoDoc);
-
-      baseCtx = {
-        fullName: s.fullName,
-        surname: s.surname,
-        givenName: s.givenName,
-        passportNumber: s.passportNumber,
-        passportIssueDate: s.passportIssueDate,
-        passportExpiryDate: s.passportExpiryDate,
-        nationality: s.nationality,
-        placeOfBirth: s.placeOfBirth,
-        dateOfBirth: s.dateOfBirth,
-        phone: s.phone,
-        email: s.email,
-        address: decryptedAddress.trim(),
-        profileExt,
-        targetUniversity: matchingApp?.universityName || primaryUni.universityName,
-        targetMajor: matchingApp?.majorName || primaryUni.majorName || '',
-      };
-    }
-
-    // Lazily analyze or upgrade stale DOCX slots so old templates (e.g., Youjiang 2-slot or pre-rule Xingtai) work seamlessly
-    for (const f of formRows) {
-      const existingSlots = Array.isArray(f.slotsJson) ? (f.slotsJson as OfflineFormSlot[]) : [];
-      if (
-        f.fileFormat === 'docx' &&
-        shouldAutoReanalyzeDocxSlots(existingSlots, f.fillPrompt || undefined, {
-          formTitle: f.formTitle,
-          universityName: f.universityName,
-          fileName: f.fileName,
-        })
-      ) {
-        try {
-          const buf = await fileStorage.getObject(f.storageKey);
-          const detected = await autoDetectOfflineFormSpotsWithAI({
-            fileFormat: 'docx',
-            fileBuffer: buf,
-            mimeType: f.mimeType,
-            fileName: f.fileName,
-            fillPrompt: f.fillPrompt || undefined,
-          });
-          if (detected.length > 0) {
-            f.slotsJson = detected;
-            await db
-              .update(universityOfflineForms)
-              .set({ slotsJson: detected, updatedAt: new Date() })
-              .where(eq(universityOfflineForms.id, f.id));
-          }
-        } catch (err) {
-          console.warn(`Lazy DOCX slot auto-detect failed for form ${f.id}:`, err);
-        }
-      }
-    }
-
-    const fields = inspectRequiredFieldsForBundle(
-      formRows.map((f) => ({
-        formTitle: f.formTitle,
-        slots: (Array.isArray(f.slotsJson) ? f.slotsJson : []) as OfflineFormSlot[],
-      })),
-      baseCtx,
-      hasStudentPhoto
-    );
-
-    return res.json({
-      fields,
-      hasStudentPhoto,
-      studentName,
-      passportNumber,
-      formSummaries: formRows.map((f) => ({
-        id: f.id,
-        formTitle: f.formTitle,
-        universityName: f.universityName,
-        majorName: f.majorName || '',
-        fillPrompt: f.fillPrompt || '',
-        fileFormat: f.fileFormat,
-        slotCount: Array.isArray(f.slotsJson) ? f.slotsJson.length : 0,
-      })),
-    });
-  });
-
-  async function generateFilledOfflineFormsDownload(params: {
-    formRows: Array<typeof universityOfflineForms.$inferSelect>;
-    studentId?: number;
-    fieldValues?: Record<string, string>;
-    photoBase64?: string;
-    mode: 'single' | 'zip';
-    staffUser: { uid: string; email: string };
-    preferredApp?: { universityName: string; majorName: string } | null;
-  }): Promise<{ buffer: Buffer; mimeType: string; downloadName: string }> {
-    const {
-      formRows,
-      studentId,
-      fieldValues = {},
-      photoBase64 = '',
-      mode,
-      staffUser,
-      preferredApp = null,
-    } = params;
-
-    let baseCtx = createEmptyStudentFillContext(
-      preferredApp?.universityName || formRows[0].universityName
-    );
-    let studentPhotoBuffer: Buffer | null = null;
-    let displayStudentName = fieldValues.fullName?.trim() || 'Quick_Fill';
-
-    if (studentId && Number.isInteger(studentId) && studentId > 0) {
-      const [studentRows, appRows, docs] = await Promise.all([
-        db
-          .select()
-          .from(students)
-          .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
-          .limit(1),
-        db
-          .select()
-          .from(applications)
-          .where(eq(applications.studentId, studentId))
-          .orderBy(desc(applications.createdAt)),
-        db.select().from(studentDocuments).where(eq(studentDocuments.studentId, studentId)),
-      ]);
-      const s = studentRows[0];
-      if (!s) {
-        const err = new Error('Student portfolio not found.') as Error & { statusCode?: number };
-        err.statusCode = 404;
-        throw err;
-      }
-      displayStudentName = s.fullName;
-
-      const decryptedAddress = decryptSecret(s.addressEncrypted);
-      const decryptedFatherId = decryptSecret(s.fatherIdEncrypted);
-      const decryptedMotherId = decryptSecret(s.motherIdEncrypted);
-      const profileExt = buildPortfolioProfileFromStudent(s, {
-        address: decryptedAddress,
-        fatherIdOrPassport: decryptedFatherId,
-        motherIdOrPassport: decryptedMotherId,
-      });
-
-      const effectiveAddress =
-        decryptedAddress.trim() ||
-        buildFallbackAddressFromBirthplace(s.placeOfBirth, profileExt.country || s.nationality)
-          .address;
-
-      const primaryUni = formRows[0];
-      const matchingApp =
-        preferredApp ||
-        appRows.find((a) =>
-          primaryUni.universityId
-            ? a.universityId === primaryUni.universityId
-            : a.universityName.toLowerCase().includes(primaryUni.universityName.toLowerCase())
-        ) ||
-        appRows[0];
-
-      baseCtx = {
-        fullName: s.fullName,
-        surname: s.surname,
-        givenName: s.givenName,
-        passportNumber: s.passportNumber,
-        passportIssueDate: s.passportIssueDate,
-        passportExpiryDate: s.passportExpiryDate,
-        nationality: s.nationality,
-        placeOfBirth: s.placeOfBirth,
-        dateOfBirth: s.dateOfBirth,
-        phone: s.phone,
-        email: s.email,
-        address: effectiveAddress,
-        profileExt,
-        targetUniversity: matchingApp?.universityName || primaryUni.universityName,
-        targetMajor: matchingApp?.majorName || primaryUni.majorName || '',
-      };
-
-      const photoDoc = pickBestStudentPhotoDoc(docs, profileExt.photoStorageKey);
-      if (photoDoc) {
-        studentPhotoBuffer = await fileStorage.getObject(photoDoc.storageKey).catch(() => null);
-      }
-    }
-
-    if (photoBase64) {
-      const rawB64 = photoBase64.replace(/^data:[^;]+;base64,/i, '');
-      try {
-        const decoded = Buffer.from(rawB64, 'base64');
-        if (decoded.length > 0) studentPhotoBuffer = decoded;
-      } catch {
-        // Ignore invalid base64
-      }
-    }
-
-    const renderedFiles: Array<{
-      fileName: string;
-      mimeType: string;
-      downloadExt: string;
-      buffer: Buffer;
-    }> = [];
-
-    for (let i = 0; i < formRows.length; i++) {
-      const f = formRows[i];
-      let slots = (Array.isArray(f.slotsJson) ? f.slotsJson : []) as OfflineFormSlot[];
-      const origBuf = await fileStorage.getObject(f.storageKey);
-      if (
-        f.fileFormat === 'docx' &&
-        shouldAutoReanalyzeDocxSlots(slots, f.fillPrompt || undefined, {
-          formTitle: f.formTitle,
-          universityName: f.universityName,
-          fileName: f.fileName,
-        })
-      ) {
-        try {
-          const detected = await autoDetectOfflineFormSpotsWithAI({
-            fileFormat: 'docx',
-            fileBuffer: origBuf,
-            mimeType: f.mimeType,
-            fileName: f.fileName,
-            fillPrompt: f.fillPrompt || undefined,
-          });
-          if (detected.length > 0) {
-            slots = detected;
-            await db
-              .update(universityOfflineForms)
-              .set({ slotsJson: detected, updatedAt: new Date() })
-              .where(eq(universityOfflineForms.id, f.id));
-          }
-        } catch (err) {
-          console.warn(`Fill-bundle DOCX auto-detect fallback failed for form ${f.id}:`, err);
-        }
-      }
-      const formCtx =
-        !baseCtx.targetMajor && f.majorName
-          ? { ...baseCtx, targetMajor: f.majorName }
-          : baseCtx;
-      const valuesBySlotId = await resolveOfflineFormValuesForStudent(
-        slots,
-        formCtx,
-        fieldValues,
-        f.fillPrompt || undefined
-      );
-      const rendered = await renderFilledOfflineFormBuffer({
-        fileFormat: f.fileFormat as 'docx' | 'pdf' | 'image',
-        fileBuffer: origBuf,
-        mimeType: f.mimeType,
-        slots,
-        valuesBySlotId,
-        studentPhotoBuffer,
-      });
-      const safeForm =
-        f.formTitle.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 42) ||
-        `Form_${f.id}`;
-      const safeStud =
-        displayStudentName.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 28) ||
-        'Student';
-      renderedFiles.push({
-        fileName: `${String(i + 1).padStart(2, '0')}_${safeForm}_${safeStud}.${rendered.downloadExt}`,
-        mimeType: rendered.mimeType,
-        downloadExt: rendered.downloadExt,
-        buffer: rendered.buffer,
-      });
-    }
-
-    await writeAuditLog({
-      actorUid: staffUser.uid,
-      actorEmail: staffUser.email,
-      action: 'OFFLINE_FORM_FILLED',
-      entityType: 'student',
-      entityId: studentId ? String(studentId) : 'quick_paste',
-      details: `Generated ${renderedFiles.length} filled offline form(s) for ${preferredApp?.universityName || formRows[0].universityName} (${displayStudentName})`,
-    });
-
-    const safeUni =
-      (preferredApp?.universityName || formRows[0].universityName)
-        .replace(/[^a-zA-Z0-9_-]+/g, '_')
-        .replace(/^_+|_+$/g, '')
-        .slice(0, 32) || 'University';
-    const safeStud =
-      displayStudentName
-        .replace(/[^a-zA-Z0-9_-]+/g, '_')
-        .replace(/^_+|_+$/g, '')
-        .slice(0, 28) || 'Student';
-
-    if (renderedFiles.length === 1 || mode === 'single') {
-      const first = renderedFiles[0];
-      return {
-        buffer: first.buffer,
-        mimeType: first.mimeType,
-        downloadName: `FILLED_${safeStud}_${safeUni}.${first.downloadExt}`,
-      };
-    }
-
-    const zip = new JSZip();
-    for (const rf of renderedFiles) {
-      zip.file(rf.fileName, rf.buffer);
-    }
-    const zipBuf = await zip.generateAsync({ type: 'nodebuffer' });
-    return {
-      buffer: zipBuf,
-      mimeType: 'application/zip',
-      downloadName: `FILLED_${safeUni}_${safeStud}.zip`,
-    };
-  }
-
-  app.post('/api/applications/:id/apply-offline-form', requireAuth, async (req, res) => {
-    const appId = Number(req.params.id);
-    if (!Number.isInteger(appId) || appId <= 0) {
-      return res.status(400).json({ error: 'Invalid application ID.' });
-    }
-
-    const foundApp = await db
-      .select()
-      .from(applications)
-      .where(eq(applications.id, appId))
-      .limit(1);
-    if (!foundApp[0]) {
-      return res.status(404).json({ error: 'Application not found.' });
-    }
-    const appRow = foundApp[0];
-
-    const allForms = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(isNull(universityOfflineForms.deletedAt))
-      .orderBy(asc(universityOfflineForms.id));
-
-    const matchedForms = findMatchingOfflineFormsForUniversity(
-      allForms,
-      appRow.universityId,
-      appRow.universityName
-    );
-
-    if (matchedForms.length === 0) {
-      return res.status(404).json({
-        code: 'NO_OFFLINE_FORM_TEMPLATE',
-        error: `No offline form template uploaded for ${appRow.universityName} yet. Upload the template in Offline Form first.`,
-      });
-    }
-
-    try {
-      const payload = await generateFilledOfflineFormsDownload({
-        formRows: matchedForms,
-        studentId: appRow.studentId,
-        mode: matchedForms.length === 1 ? 'single' : 'zip',
-        staffUser: { uid: req.staffUser!.uid, email: req.staffUser!.email },
-        preferredApp: {
-          universityName: appRow.universityName,
-          majorName: appRow.majorName,
-        },
-      });
-      res.setHeader('Content-Type', payload.mimeType);
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${payload.downloadName}"`
-      );
-      return res.send(payload.buffer);
-    } catch (err) {
-      const statusCode = (err as { statusCode?: number })?.statusCode || 500;
-      return res.status(statusCode).json({
-        error: err instanceof Error ? err.message : 'Failed to auto-fill offline form.',
-      });
-    }
-  });
-
-  app.post('/api/offline-forms/fill-bundle', requireAuth, async (req, res) => {
-    const rawFormIds = Array.isArray(req.body?.formIds) ? req.body.formIds : [];
-    const formIds = rawFormIds
-      .map((id: unknown) => Number(id))
-      .filter((id: number) => Number.isInteger(id) && id > 0);
-    const studentId = req.body?.studentId ? Number(req.body.studentId) : undefined;
-    const fieldValues =
-      req.body?.fieldValues && typeof req.body.fieldValues === 'object'
-        ? (req.body.fieldValues as Record<string, string>)
-        : {};
-    const photoBase64 = typeof req.body?.photoBase64 === 'string' ? req.body.photoBase64.trim() : '';
-    const mode = req.body?.mode === 'single' ? 'single' : 'zip';
-
-    if (formIds.length === 0) {
-      return res.status(400).json({ error: 'Select at least one form to fill.' });
-    }
-
-    const formRows = await db
-      .select()
-      .from(universityOfflineForms)
-      .where(and(inArray(universityOfflineForms.id, formIds), isNull(universityOfflineForms.deletedAt)))
-      .orderBy(asc(universityOfflineForms.id));
-
-    if (formRows.length === 0) {
-      return res.status(404).json({ error: 'Offline form template(s) not found.' });
-    }
-
-    try {
-      const payload = await generateFilledOfflineFormsDownload({
-        formRows,
-        studentId,
-        fieldValues,
-        photoBase64,
-        mode,
-        staffUser: { uid: req.staffUser!.uid, email: req.staffUser!.email },
-      });
-      res.setHeader('Content-Type', payload.mimeType);
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${payload.downloadName}"`
-      );
-      return res.send(payload.buffer);
-    } catch (err) {
-      const statusCode = (err as { statusCode?: number })?.statusCode || 500;
-      return res.status(statusCode).json({
-        error: err instanceof Error ? err.message : 'Failed to fill offline form bundle.',
-      });
-    }
-  });
-
-  // --- FILE RENAME (GUET) ---
-  app.post(
-    '/api/guet-rename/analyze',
+  registerFileRenameRoutes(app, {
     requireAuth,
     scanLimiter,
-    (req, res, next) => {
-      guetUpload.array('files', 35)(req, res, (err: unknown) => {
-        if (err) {
-          const msg =
-            err instanceof multer.MulterError
-              ? err.code === 'LIMIT_FILE_SIZE'
-                ? 'One of the uploaded files exceeds the 40 MB size limit.'
-                : err.code === 'LIMIT_FILE_COUNT'
-                ? 'Maximum 35 files can be uploaded in a single batch.'
-                : err.message
-              : err instanceof Error
-              ? err.message
-              : 'File upload error.';
-          return res.status(400).json({ error: msg });
-        }
-        next();
-      });
-    },
-    async (req, res) => {
-      try {
-        const uploaded = (req.files as Express.Multer.File[] | undefined) || [];
-        if (uploaded.length === 0) {
-          return res.status(400).json({
-            error: 'Upload at least one student document (PDF, JPG, PNG, DOCX, or ZIP).',
-          });
-        }
-
-        const inferMimeFromExt = (ext: string): string => {
-          if (ext === '.pdf') return 'application/pdf';
-          if (ext === '.png') return 'image/png';
-          if (ext === '.webp') return 'image/webp';
-          if (ext === '.docx') {
-            return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-          }
-          if (ext === '.doc') return 'application/msword';
-          if (ext === '.txt') return 'text/plain';
-          return 'image/jpeg';
-        };
-
-        const rawDocs: Array<{ fileName: string; mimeType: string; buffer: Buffer }> = [];
-
-        for (const f of uploaded) {
-          const ext = path.extname(f.originalname).toLowerCase();
-          const isZip =
-            ext === '.zip' ||
-            f.mimetype === 'application/zip' ||
-            f.mimetype === 'application/x-zip-compressed';
-
-          if (isZip) {
-            const zip = await JSZip.loadAsync(f.buffer);
-            for (const entry of Object.values(zip.files)) {
-              if (entry.dir) continue;
-              const baseName = path.basename(entry.name);
-              if (
-                !baseName ||
-                baseName.startsWith('._') ||
-                entry.name.includes('__MACOSX') ||
-                baseName === '.DS_Store'
-              ) {
-                continue;
-              }
-              const innerExt = path.extname(baseName).toLowerCase();
-              if (!ALLOWED_EXTENSIONS.has(innerExt)) continue;
-              const innerBuf = await entry.async('nodebuffer');
-              if (innerBuf.byteLength > 25 * 1024 * 1024) continue;
-              const av = await scanFileForViruses(innerBuf, baseName);
-              if (!av.clean) continue;
-              rawDocs.push({
-                fileName: baseName,
-                mimeType: inferMimeFromExt(innerExt),
-                buffer: innerBuf,
-              });
-            }
-            continue;
-          }
-
-          if (!ALLOWED_EXTENSIONS.has(ext) && !ALLOWED_MIMES.has(f.mimetype)) {
-            return res.status(400).json({
-              error: `Unsupported file format for "${f.originalname}". Accepted: PDF, JPG, PNG, WEBP, DOC, DOCX, ZIP.`,
-            });
-          }
-          const avCheck = await scanFileForViruses(f.buffer, f.originalname);
-          if (!avCheck.clean) {
-            return res.status(400).json({
-              error: avCheck.reason || 'File rejected by safety check.',
-            });
-          }
-          rawDocs.push({
-            fileName: f.originalname,
-            mimeType:
-              f.mimetype && f.mimetype !== 'application/octet-stream'
-                ? f.mimetype
-                : inferMimeFromExt(ext),
-            buffer: f.buffer,
-          });
-        }
-
-        if (rawDocs.length === 0) {
-          return res.status(400).json({
-            error: 'No valid student document files found inside the uploaded selection.',
-          });
-        }
-
-        void guetTempStorage.pruneOlderThan('guet-rename', 30 * 60 * 1000);
-
-        const prepared: GuetAnalyzeInputFile[] = await Promise.all(
-          rawDocs.slice(0, 35).map(async (doc) => {
-            const stored = await guetTempStorage.putObject(doc.buffer, doc.fileName, 'guet-rename');
-            return {
-              storageKey: stored.storageKey,
-              originalFileName: doc.fileName,
-              mimeType: doc.mimeType,
-              buffer: doc.buffer,
-              previewUrl: `/api/documents/file?key=${encodeURIComponent(stored.storageKey)}`,
-            };
-          })
-        );
-
-        const result = await analyzeFilesForGuetRename(prepared);
-
-        await writeAuditLog({
-          actorUid: req.staffUser!.uid,
-          actorEmail: req.staffUser!.email,
-          action: 'GUET_FILES_ANALYZED',
-          entityType: 'guet_rename',
-          entityId: result.detectedPassportNumber || 'batch',
-          details: `Analyzed ${prepared.length} file(s) for GUET Chinese rename`,
-        });
-
-        return res.json(result);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to analyze GUET documents.';
-        return res.status(500).json({ error: msg });
-      }
-    }
-  );
-
-  app.post('/api/guet-rename/analyze-student', requireAuth, scanLimiter, async (req, res) => {
-    try {
-      const studentId = Number(req.body?.studentId);
-      if (!Number.isInteger(studentId) || studentId <= 0) {
-        return res.status(400).json({ error: 'Valid studentId is required.' });
-      }
-
-      const [studRows, docRows, appRows] = await Promise.all([
-        db
-          .select()
-          .from(students)
-          .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
-          .limit(1),
-        db
-          .select()
-          .from(studentDocuments)
-          .where(eq(studentDocuments.studentId, studentId))
-          .orderBy(asc(studentDocuments.id)),
-        db
-          .select()
-          .from(applications)
-          .where(eq(applications.studentId, studentId))
-          .orderBy(desc(applications.updatedAt)),
-      ]);
-
-      if (!studRows[0]) {
-        return res.status(404).json({ error: 'Student portfolio not found.' });
-      }
-      if (docRows.length === 0) {
-        return res.status(400).json({
-          error: 'This student has no saved document files yet. Upload files directly to identify and rename.',
-        });
-      }
-
-      const prepared: GuetAnalyzeInputFile[] = [];
-      for (const d of docRows) {
-        try {
-          const buf = await fileStorage.getObject(d.storageKey);
-          prepared.push({
-            storageKey: d.storageKey,
-            originalFileName: d.fileName,
-            mimeType: d.mimeType || 'application/octet-stream',
-            buffer: buf,
-            previewUrl: `/api/documents/file?key=${encodeURIComponent(d.storageKey)}`,
-          });
-        } catch {
-          // Skip missing file object gracefully
-        }
-      }
-
-      if (prepared.length === 0) {
-        return res.status(404).json({
-          error: 'Stored document files for this student could not be loaded.',
-        });
-      }
-
-      const result = await analyzeFilesForGuetRename(prepared);
-      const s = studRows[0];
-      const guetApp =
-        appRows.find((a) => /guet|guilin\s*university\s*of\s*electronic/i.test(a.universityName)) ||
-        appRows[0];
-
-      return res.json({
-        items: result.items,
-        detectedPassportNumber: s.passportNumber || result.detectedPassportNumber,
-        detectedStudentName:
-          s.fullName || [s.surname, s.givenName].filter(Boolean).join(' ') || result.detectedStudentName,
-        detectedMajor: guetApp?.majorName || result.detectedMajor,
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to analyze student documents for GUET.';
-      return res.status(500).json({ error: msg });
-    }
-  });
-
-  app.post('/api/guet-rename/export-zip', requireAuth, async (req, res) => {
-    try {
-      const rawPassport = typeof req.body?.passportNumber === 'string' ? req.body.passportNumber : '';
-      const cleanPassport = sanitizePassportForFilename(rawPassport);
-      if (!cleanPassport) {
-        return res.status(400).json({
-          error: 'Passport number is required before exporting renamed GUET files.',
-        });
-      }
-
-      const studentName = typeof req.body?.studentName === 'string' ? req.body.studentName : '';
-      const majorName = typeof req.body?.majorName === 'string' ? req.body.majorName : '';
-      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
-
-      const loadedItems: Array<{
-        originalFileName: string;
-        guetCategory: GuetSlotAssignment;
-        buffer: Buffer;
-      }> = [];
-
-      for (const raw of rawItems) {
-        if (!raw || typeof raw !== 'object') continue;
-        const storageKey = typeof raw.storageKey === 'string' ? raw.storageKey.trim() : '';
-        const originalFileName =
-          typeof raw.originalFileName === 'string' ? raw.originalFileName.trim() : '';
-        const catRaw = typeof raw.guetCategory === 'string' ? raw.guetCategory.trim() : 'unmatched';
-        if (!storageKey || !originalFileName) continue;
-        if (!storageKey.startsWith('guet-rename/') && !storageKey.startsWith('scans/')) {
-          return res.status(400).json({ error: 'Invalid file reference.' });
-        }
-        const guetCategory: GuetSlotAssignment = VALID_GUET_SLOT_KEYS.has(catRaw)
-          ? (catRaw as GuetSlotAssignment)
-          : 'unmatched';
-        if (guetCategory === 'unmatched') continue;
-
-        const buffer = await fileStorage.getObject(storageKey);
-        loadedItems.push({ originalFileName, guetCategory, buffer });
-      }
-
-      if (loadedItems.length === 0) {
-        return res.status(400).json({
-          error: 'No identified GUET documents selected to include in the ZIP.',
-        });
-      }
-
-      const { zipBuffer, zipFileName, includedCount } = await buildGuetRenamedZipBuffer({
-        passportNumber: cleanPassport,
-        studentName,
-        majorName,
-        items: loadedItems,
-      });
-
-      // Immediately delete all ephemeral GUET temp files (both matched and unmatched) so zero storage remains
-      const extraCleanupKeys = Array.isArray(req.body?.cleanupStorageKeys)
-        ? req.body.cleanupStorageKeys.filter((k: unknown): k is string => typeof k === 'string')
-        : [];
-      const itemKeys = rawItems
-        .map((r: unknown) =>
-          r && typeof r === 'object' && typeof (r as { storageKey?: unknown }).storageKey === 'string'
-            ? (r as { storageKey: string }).storageKey.trim()
-            : ''
-        )
-        .filter(Boolean);
-      const tempKeysToPurge = Array.from(
-        new Set([...extraCleanupKeys, ...itemKeys].filter((k) => k.startsWith('guet-rename/')))
-      );
-      if (tempKeysToPurge.length > 0) {
-        await Promise.allSettled(
-          tempKeysToPurge.map((key) => guetTempStorage.deleteObject(key))
-        );
-      }
-
-      await writeAuditLog({
-        actorUid: req.staffUser!.uid,
-        actorEmail: req.staffUser!.email,
-        action: 'GUET_FILES_RENAMED_EXPORTED',
-        entityType: 'guet_rename',
-        entityId: cleanPassport,
-        details: `Exported ${includedCount} GUET renamed file(s) in ${zipFileName} and purged ${tempKeysToPurge.length} temp file(s)`,
-      });
-
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', toUtf8ContentDisposition(zipFileName));
-      res.setHeader('X-Zip-Filename', encodeURIComponent(zipFileName));
-      res.setHeader('Content-Length', String(zipBuffer.byteLength));
-      return res.send(zipBuffer);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to build GUET renamed ZIP.';
-      return res.status(500).json({ error: msg });
-    }
-  });
-
-  app.post('/api/guet-rename/cleanup', requireAuth, async (req, res) => {
-    try {
-      const rawKeys: unknown[] = Array.isArray(req.body?.storageKeys) ? req.body.storageKeys : [];
-      const tempKeys: string[] = Array.from(
-        new Set<string>(
-          rawKeys
-            .filter((k): k is string => typeof k === 'string')
-            .map((k) => k.trim())
-            .filter((k) => k.startsWith('guet-rename/'))
-        )
-      );
-      if (tempKeys.length > 0) {
-        await Promise.allSettled(tempKeys.map((key) => guetTempStorage.deleteObject(key)));
-      }
-      return res.json({ deletedCount: tempKeys.length });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to cleanup temporary GUET files.';
-      return res.status(500).json({ error: msg });
-    }
-  });
-
-  app.post('/api/guet-rename/download-single', requireAuth, async (req, res) => {
-    try {
-      const rawPassport = typeof req.body?.passportNumber === 'string' ? req.body.passportNumber : '';
-      const cleanPassport = sanitizePassportForFilename(rawPassport);
-      const storageKey = typeof req.body?.storageKey === 'string' ? req.body.storageKey.trim() : '';
-      const originalFileName =
-        typeof req.body?.originalFileName === 'string' ? req.body.originalFileName.trim() : '';
-      const catRaw = typeof req.body?.guetCategory === 'string' ? req.body.guetCategory.trim() : '';
-      const duplicateIndex = Number(req.body?.duplicateIndex) || 1;
-
-      if (!cleanPassport) {
-        return res.status(400).json({ error: 'Passport number is required to rename.' });
-      }
-      if (!storageKey || (!storageKey.startsWith('guet-rename/') && !storageKey.startsWith('scans/'))) {
-        return res.status(400).json({ error: 'Invalid file reference.' });
-      }
-      if (!VALID_GUET_SLOT_KEYS.has(catRaw)) {
-        return res.status(400).json({ error: 'File is not assigned to a GUET document category.' });
-      }
-
-      const renamedFileName = buildGuetRenamedFilename({
-        passportNumber: cleanPassport,
-        slotKey: catRaw as GuetSlotAssignment,
-        originalFileName,
-        duplicateIndex,
-      });
-      if (!renamedFileName) {
-        return res.status(400).json({ error: 'Unable to determine GUET target filename.' });
-      }
-
-      const buffer = await fileStorage.getObject(storageKey);
-      const ext = path.extname(originalFileName).toLowerCase();
-      const mimeMap: Record<string, string> = {
-        '.pdf': 'application/pdf',
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.png': 'image/png',
-        '.webp': 'image/webp',
-        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        '.doc': 'application/msword',
-        '.txt': 'text/plain; charset=utf-8',
-      };
-      res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
-      res.setHeader('Content-Disposition', toUtf8ContentDisposition(renamedFileName));
-      res.setHeader('X-Renamed-Filename', encodeURIComponent(renamedFileName));
-      return res.send(buffer);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to download renamed file.';
-      return res.status(500).json({ error: msg });
-    }
+    guetUpload,
+    normalUpload,
+    allowedExtensions: ALLOWED_EXTENSIONS,
+    allowedMimes: ALLOWED_MIMES,
+    normalVideoExtensions: NORMAL_VIDEO_EXTENSIONS,
+    scanFileForViruses,
+    writeAuditLog,
   });
 
   if (isProduction) {

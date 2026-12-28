@@ -20,6 +20,7 @@ import {
   Layers,
   LayoutDashboard,
   Pencil,
+  PenTool,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -29,6 +30,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Star,
   Trash2,
   Upload,
   UserCheck,
@@ -49,7 +51,6 @@ import {
   type HeroAnimationTheme,
   type MajorItem,
   type OfflineFormTemplate,
-  type OfflineRuleConfigItem,
   type ScanAnimationMode,
   type StudentCardItem,
   type UniversityItem,
@@ -60,9 +61,14 @@ import {
   normalizeFlagCountryCode,
 } from '../utils/flagBallRenderer';
 
+import { OfflineFormPage } from './OfflineFormPage';
+import { OfflineRulesManager } from './OfflineRulesManager';
+import { OfflineFormReviewModal } from './OfflineFormReviewModal';
+
 interface AdminSettingsPageProps {
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
   onConfigSaved?: (config: CrmControlConfig) => void;
+  onOfflineFormsChanged?: () => void;
 }
 
 type ControlModule =
@@ -90,7 +96,11 @@ const DEGREE_LEVEL_OPTIONS = [
   'Associate / Diploma',
 ];
 
-export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPageProps) {
+export function AdminSettingsPage({
+  onNotify,
+  onConfigSaved,
+  onOfflineFormsChanged,
+}: AdminSettingsPageProps) {
   const { apiFetch, getFreshToken, staffUser } = useAuth();
   const isAdmin = staffUser?.role === 'admin';
 
@@ -99,7 +109,9 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
   const [studentsSubTab, setStudentsSubTab] = useState<'portfolios' | 'validity' | 'extension'>(
     isAdmin ? 'portfolios' : 'validity'
   );
-  const [formsSubTab, setFormsSubTab] = useState<'rules' | 'templates' | 'referee'>('rules');
+  const [formsSubTab, setFormsSubTab] = useState<'manager' | 'rules' | 'templates' | 'referee'>(
+    'manager'
+  );
   const [adminSubTab, setAdminSubTab] = useState<
     'branding' | 'universities' | 'majors' | 'staff' | 'logs'
   >('branding');
@@ -126,6 +138,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
 
   // --- Universities state ---
   const [uniSearch, setUniSearch] = useState('');
+  const [ratingSearch, setRatingSearch] = useState('');
   const [showAddUni, setShowAddUni] = useState(false);
   const [newUni, setNewUni] = useState({
     name: '',
@@ -168,19 +181,12 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
     majorName: '',
     fillPrompt: '',
   });
-  const [showAddRule, setShowAddRule] = useState(false);
-  const [newRuleDraft, setNewRuleDraft] = useState({
-    title: '',
-    summary: '',
-    customPromptRule: '',
-  });
-  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
-  const [editRuleDraft, setEditRuleDraft] = useState({
-    title: '',
-    summary: '',
-    customPromptRule: '',
-  });
   const [showUploadForm, setShowUploadForm] = useState(false);
+  const [reviewFormTarget, setReviewFormTarget] = useState<{
+    id: number;
+    formTitle: string;
+    universityName: string;
+  } | null>(null);
   const [uploadFormMeta, setUploadFormMeta] = useState({
     universityName: '',
     formTitle: '',
@@ -554,59 +560,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
     }
   }
 
-  // --- Offline Forms & Rules CRUD ---
-  async function handleToggleRule(ruleId: string) {
-    const nextRules = config.offlineFormRules.map((r) =>
-      r.id === ruleId ? { ...r, enabled: !r.enabled } : r
-    );
-    await persistConfig({ ...config, offlineFormRules: nextRules }, 'Autofill rule updated.');
-  }
-
-  async function handleAddRule(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newRuleDraft.title.trim()) {
-      onNotify('Rule title is required.', 'error');
-      return;
-    }
-    const newItem: OfflineRuleConfigItem = {
-      id: `custom_${Date.now()}`,
-      title: newRuleDraft.title.trim(),
-      summary: newRuleDraft.summary.trim() || newRuleDraft.customPromptRule.trim(),
-      customPromptRule: newRuleDraft.customPromptRule.trim() || undefined,
-      enabled: true,
-      isBuiltIn: false,
-    };
-    const nextRules = [...config.offlineFormRules, newItem];
-    setNewRuleDraft({ title: '', summary: '', customPromptRule: '' });
-    setShowAddRule(false);
-    await persistConfig({ ...config, offlineFormRules: nextRules }, 'Custom autofill rule added.');
-  }
-
-  async function handleSaveRuleEdit(ruleId: string) {
-    if (!editRuleDraft.title.trim()) {
-      onNotify('Rule title cannot be empty.', 'error');
-      return;
-    }
-    const nextRules = config.offlineFormRules.map((r) =>
-      r.id === ruleId
-        ? {
-            ...r,
-            title: editRuleDraft.title.trim(),
-            summary: editRuleDraft.summary.trim(),
-            customPromptRule: editRuleDraft.customPromptRule.trim() || undefined,
-          }
-        : r
-    );
-    setEditingRuleId(null);
-    await persistConfig({ ...config, offlineFormRules: nextRules }, 'Autofill rule upgraded.');
-  }
-
-  async function handleDeleteRule(ruleId: string) {
-    const nextRules = config.offlineFormRules.filter((r) => r.id !== ruleId);
-    setConfirmKey(null);
-    await persistConfig({ ...config, offlineFormRules: nextRules }, 'Autofill rule removed.');
-  }
-
+  // --- Offline Forms CRUD ---
   async function handleUploadOfflineForm(e: React.FormEvent) {
     e.preventDefault();
     const file = formFileInputRef.current?.files?.[0];
@@ -636,8 +590,16 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       setUploadFormMeta({ universityName: '', formTitle: '', majorName: '', fillPrompt: '' });
       if (formFileInputRef.current) formFileInputRef.current.value = '';
       setShowUploadForm(false);
-      onNotify('Offline form template uploaded & auto-analyzed.', 'success');
+      onNotify('Offline form template uploaded! Ekhon Deep Analysis review korun.', 'success');
       await loadAllData();
+      onOfflineFormsChanged?.();
+      if (json?.form?.id) {
+        setReviewFormTarget({
+          id: json.form.id,
+          formTitle: json.form.formTitle || uploadFormMeta.formTitle.trim(),
+          universityName: json.form.universityName || uploadFormMeta.universityName.trim(),
+        });
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Form upload failed.', 'error');
     } finally {
@@ -659,6 +621,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       setEditingFormId(null);
       onNotify('Offline form template updated.', 'success');
       await loadAllData();
+      onOfflineFormsChanged?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to update form.', 'error');
     } finally {
@@ -672,6 +635,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       await apiFetch(`/api/offline-forms/${formId}/auto-detect`, { method: 'POST' });
       onNotify('AI slot re-detection completed.', 'success');
       await loadAllData();
+      onOfflineFormsChanged?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Auto-detect failed.', 'error');
     } finally {
@@ -686,6 +650,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       setConfirmKey(null);
       onNotify('Offline form template deleted.', 'info');
       await loadAllData();
+      onOfflineFormsChanged?.();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to delete form.', 'error');
     } finally {
@@ -946,6 +911,80 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
     );
   }, [offlineForms, formSearch]);
 
+  const offlineRatingBundles = useMemo(() => {
+    const map = new Map<
+      string,
+      { groupKey: string; universityName: string; formCount: number; rating: number }
+    >();
+    const ratingsMap = config.offlineFormRatings || {};
+    for (const f of offlineForms) {
+      if (!f || typeof f !== 'object') continue;
+      const uniName = (f.universityName || 'General University').trim() || 'General University';
+      const groupKey = f.universityId
+        ? `uni_${f.universityId}`
+        : `name_${uniName.toLowerCase()}`;
+      const existing = map.get(groupKey);
+      if (existing) {
+        existing.formCount += 1;
+      } else {
+        const raw = ratingsMap[groupKey] ?? 0;
+        map.set(groupKey, {
+          groupKey,
+          universityName: uniName,
+          formCount: 1,
+          rating: raw >= 1 && raw <= 5 ? Math.round(raw) : 0,
+        });
+      }
+    }
+    const q = ratingSearch.trim().toLowerCase();
+    const list = Array.from(map.values()).sort((a, b) => {
+      if (b.rating !== a.rating) return b.rating - a.rating;
+      return a.universityName.localeCompare(b.universityName);
+    });
+    if (!q) return list;
+    return list.filter((item) => item.universityName.toLowerCase().includes(q));
+  }, [offlineForms, config.offlineFormRatings, ratingSearch]);
+
+  const allUploadedUniversityRuleItems = useMemo(() => {
+    const map = new Map<string, { universityName: string; formCount: number }>();
+    for (const f of offlineForms) {
+      if (!f || typeof f !== 'object') continue;
+      const uniName = (f.universityName || '').trim();
+      if (!uniName) continue;
+      const key = uniName.toLowerCase().replace(/\s+/g, ' ');
+      const existing = map.get(key);
+      if (existing) {
+        existing.formCount += 1;
+      } else {
+        map.set(key, { universityName: uniName, formCount: 1 });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.universityName.localeCompare(b.universityName)
+    );
+  }, [offlineForms]);
+
+  async function handleSetUniversityRating(
+    groupKey: string,
+    universityName: string,
+    nextStars: number
+  ) {
+    const currentRatings = { ...(config.offlineFormRatings || {}) };
+    const normalized = Math.max(0, Math.min(5, Math.round(nextStars)));
+    if (normalized === 0 || currentRatings[groupKey] === normalized) {
+      delete currentRatings[groupKey];
+    } else {
+      currentRatings[groupKey] = normalized;
+    }
+    const finalStars = currentRatings[groupKey] || 0;
+    await persistConfig(
+      { ...config, offlineFormRatings: currentRatings },
+      finalStars > 0
+        ? `${universityName} rated ${finalStars}/5 stars.`
+        : `${universityName} rating cleared.`
+    );
+  }
+
   const filteredDurations = useMemo(() => {
     const q = durSearch.trim().toLowerCase();
     if (!q) return durations;
@@ -1020,7 +1059,7 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
       id: 'offline-forms',
       title: 'Offline Form',
       description: 'Autofill rules, uploaded form templates, and default signatory referee.',
-      meta: `${config.offlineFormRules.filter((r) => r.enabled).length} Rules · ${summary?.counts.offlineForms ?? offlineForms.length} Templates`,
+      meta: `${config.offlineFormRules.filter((r) => r.enabled).length + (config.universityOfflineRules || []).filter((r) => r.enabled).length} Rules · ${summary?.counts.offlineForms ?? offlineForms.length} Templates`,
       icon: FilePenLine,
     },
     {
@@ -1363,6 +1402,133 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                 </button>
               );
             })}
+          </div>
+
+          {/* Saved Hero Theme Effect Controls (Blood Drip, Click Water Ripple & Highlight Scroll) */}
+          <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#CBD5E1]/70 pt-4 sm:grid-cols-2 lg:grid-cols-3 dark:border-white/10">
+            <div className="neu-inset flex items-center justify-between gap-3 rounded-xl px-3.5 py-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
+                    Blood Drip Effect
+                  </span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                      config.heroBloodDripEnabled
+                        ? 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+                        : 'bg-slate-200 text-slate-600 dark:bg-white/10 dark:text-[#E3AFC6]'
+                    }`}
+                  >
+                    {config.heroBloodDripEnabled ? 'On' : 'Off'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#475569] dark:text-[#E3AFC6]">
+                  Red wound &amp; falling blood drop on the MalishaEdu hero logo.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!isAdmin || busyKey === 'save-config'}
+                onClick={() => {
+                  const nextVal = !config.heroBloodDripEnabled;
+                  void persistConfig(
+                    { ...config, heroBloodDripEnabled: nextVal },
+                    nextVal ? 'Blood drip enabled on Dashboard.' : 'Blood drip turned off on Dashboard.'
+                  );
+                }}
+                className={`shrink-0 cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  config.heroBloodDripEnabled
+                    ? 'border border-red-300 bg-red-600 text-white hover:bg-red-700'
+                    : 'neu-pill text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]'
+                }`}
+              >
+                {config.heroBloodDripEnabled ? 'Turn Off' : 'Turn On'}
+              </button>
+            </div>
+
+            <div className="neu-inset flex items-center justify-between gap-3 rounded-xl px-3.5 py-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
+                    Water Ripple on Click
+                  </span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                      config.heroClickRippleEnabled
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        : 'bg-slate-200 text-slate-600 dark:bg-white/10 dark:text-[#E3AFC6]'
+                    }`}
+                  >
+                    {config.heroClickRippleEnabled ? 'On Click' : 'Off'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#475569] dark:text-[#E3AFC6]">
+                  Creates expanding water ripple waves wherever you click on the hero.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!isAdmin || busyKey === 'save-config'}
+                onClick={() => {
+                  const nextVal = !config.heroClickRippleEnabled;
+                  void persistConfig(
+                    { ...config, heroClickRippleEnabled: nextVal },
+                    nextVal
+                      ? 'Click water ripple enabled on Dashboard.'
+                      : 'Click water ripple turned off on Dashboard.'
+                  );
+                }}
+                className={`shrink-0 cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  config.heroClickRippleEnabled
+                    ? 'border border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'neu-pill text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]'
+                }`}
+              >
+                {config.heroClickRippleEnabled ? 'Turn Off' : 'Turn On'}
+              </button>
+            </div>
+
+            <div className="neu-inset flex items-center justify-between gap-3 rounded-xl px-3.5 py-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
+                    Highlight Text Scroll
+                  </span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                      config.heroHighlightScrollEnabled
+                        ? 'bg-[#EFE94E]/90 text-[#141414]'
+                        : 'bg-slate-200 text-slate-600 dark:bg-white/10 dark:text-[#E3AFC6]'
+                    }`}
+                  >
+                    {config.heroHighlightScrollEnabled ? 'Scrolling' : 'Static'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#475569] dark:text-[#E3AFC6]">
+                  Scrolls the yellow highlighted headline left-to-right inside its box.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!isAdmin || busyKey === 'save-config'}
+                onClick={() => {
+                  const nextVal = !config.heroHighlightScrollEnabled;
+                  void persistConfig(
+                    { ...config, heroHighlightScrollEnabled: nextVal },
+                    nextVal
+                      ? 'Highlight headline scroll enabled on Dashboard.'
+                      : 'Highlight headline scroll set to static on Dashboard.'
+                  );
+                }}
+                className={`shrink-0 cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  config.heroHighlightScrollEnabled
+                    ? 'border border-[#141414]/20 bg-[#EFE94E] text-[#141414] hover:brightness-95'
+                    : 'neu-pill text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]'
+                }`}
+              >
+                {config.heroHighlightScrollEnabled ? 'Turn Off' : 'Turn On'}
+              </button>
+            </div>
           </div>
 
           <div className="mt-5 border-t border-[#CBD5E1]/70 pt-4 dark:border-white/10">
@@ -2049,8 +2215,13 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                 {(
                   [
                     {
+                      id: 'manager',
+                      label: 'Upload, Edit & Trash',
+                      icon: Upload,
+                    },
+                    {
                       id: 'rules',
-                      label: `Autofill Rules (${config.offlineFormRules.length})`,
+                      label: `Autofill Rules (${config.offlineFormRules.length + (config.universityOfflineRules || []).length})`,
                       icon: ShieldCheck,
                     },
                     {
@@ -2083,6 +2254,17 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                   );
                 })}
               </div>
+
+              {formsSubTab === 'manager' && (
+                <OfflineFormPage
+                  mode="manage"
+                  onNotify={onNotify}
+                  onLibraryChanged={() => {
+                    void loadAllData();
+                    onOfflineFormsChanged?.();
+                  }}
+                />
+              )}
 
               {formsSubTab === 'referee' && (
                 <div className="neu-card rounded-2xl p-5">
@@ -2917,195 +3099,169 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-serif-display text-lg font-bold text-[#1E293B] dark:text-[#FFF0F6]">
-                  Permanent &amp; Custom Offline Autofill Rules ({config.offlineFormRules.length})
+                  Offline Form Autofill Rules Manager (Banglish)
                 </h2>
                 <p className="text-xs text-[#475569] dark:text-[#E3AFC6]">
-                  Enable, disable, upgrade instructions, add custom rules, or delete custom rules applied during Offline Form generation.
+                  Prottek university-er nijer rules ebong sob university-er common (Global) rules ekhane sohoje Banglish-e dekhte, edit korte, add/delete korte, ebong JSON backup rakhte parben.
                 </p>
+              </div>
+            </div>
+
+            {/* Saved Optional Feature: Signature Pad Toggle */}
+            <div className="neu-inset mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#CBD5E1]/70 p-4 dark:border-white/10">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#2563EB]/10 text-[#2563EB] dark:bg-[#FF8EB4]/15 dark:text-[#FF8EB4]">
+                  <PenTool className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
+                      Offline Form Signature Pad (Optional)
+                    </h3>
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                        config.enableOfflineSignaturePad
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                          : 'bg-slate-200 text-slate-600 dark:bg-white/10 dark:text-[#E3AFC6]'
+                      }`}
+                    >
+                      {config.enableOfflineSignaturePad ? 'Active' : 'Disabled'}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[#475569] dark:text-[#E3AFC6]">
+                    Saved here so you can turn the Applicant &amp; Sponsor/Guardian Signature Pad on or off in the Offline Form Fill popup whenever needed.
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setShowAddRule((v) => !v)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/60 bg-[#2563EB] px-3.5 py-2 text-xs font-semibold text-white shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:bg-[#1d4ed8] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]"
+                disabled={busyKey === 'save-config'}
+                onClick={() => {
+                  const nextVal = !config.enableOfflineSignaturePad;
+                  void persistConfig(
+                    { ...config, enableOfflineSignaturePad: nextVal },
+                    nextVal
+                      ? 'Signature Pad enabled on Offline Forms.'
+                      : 'Signature Pad hidden from Offline Forms (saved in Control Panel).'
+                  );
+                }}
+                className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                  config.enableOfflineSignaturePad
+                    ? 'border border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'neu-pill text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]'
+                }`}
               >
-                <Plus className="h-3.5 w-3.5" />
-                Add Custom Rule
+                {config.enableOfflineSignaturePad ? 'Turn Off' : 'Enable Signature Pad'}
               </button>
             </div>
 
-            {showAddRule && (
-              <form
-                onSubmit={handleAddRule}
-                className="neu-inset mt-4 space-y-3 rounded-xl p-4"
-              >
-                <input
-                  type="text"
-                  required
-                  value={newRuleDraft.title}
-                  onChange={(e) => setNewRuleDraft({ ...newRuleDraft, title: e.target.value })}
-                  placeholder="Rule Title (e.g. Force Passport Uppercase)"
-                  className="neu-inset w-full rounded-lg px-3 py-2 text-xs font-semibold text-[#1E293B] outline-none dark:text-[#FFF0F6]"
-                />
-                <input
-                  type="text"
-                  value={newRuleDraft.summary}
-                  onChange={(e) => setNewRuleDraft({ ...newRuleDraft, summary: e.target.value })}
-                  placeholder="Short description shown to staff..."
-                  className="neu-inset w-full rounded-lg px-3 py-2 text-xs text-[#1E293B] outline-none dark:text-[#FFF0F6]"
-                />
-                <textarea
-                  rows={2}
-                  value={newRuleDraft.customPromptRule}
-                  onChange={(e) =>
-                    setNewRuleDraft({ ...newRuleDraft, customPromptRule: e.target.value })
-                  }
-                  placeholder="AI prompt rule instruction (optional)..."
-                  className="neu-inset w-full rounded-lg px-3 py-2 text-xs text-[#1E293B] outline-none dark:text-[#FFF0F6]"
-                />
-                <div className="flex gap-2">
-                  <button
-                    type="submit"
-                    className="cursor-pointer rounded-lg border border-white/60 bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white shadow-[3px_3px_8px_rgba(145,160,185,0.4)] hover:bg-[#1d4ed8] dark:border-transparent dark:bg-[#FF8EB4] dark:text-[#141414]"
-                  >
-                    Save Custom Rule
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowAddRule(false)}
-                    className="neu-pill cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold text-[#1E293B] dark:text-[#FFF0F6]"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {config.offlineFormRules.map((rule) => {
-                const isEditing = editingRuleId === rule.id;
-                const delKey = `del-rule-${rule.id}`;
-                return (
-                  <div
-                    key={rule.id}
-                    className={`rounded-xl p-3.5 transition ${
-                      rule.enabled
-                        ? 'neu-card'
-                        : 'neu-inset opacity-70'
-                    }`}
-                  >
-                    {isEditing ? (
-                      <div className="space-y-2">
-                        <input
-                          type="text"
-                          value={editRuleDraft.title}
-                          onChange={(e) =>
-                            setEditRuleDraft({ ...editRuleDraft, title: e.target.value })
-                          }
-                          className="neu-inset w-full rounded px-2.5 py-1.5 text-xs font-semibold text-[#1E293B] outline-none dark:text-[#FFF0F6]"
-                        />
-                        <textarea
-                          rows={2}
-                          value={editRuleDraft.summary}
-                          onChange={(e) =>
-                            setEditRuleDraft({ ...editRuleDraft, summary: e.target.value })
-                          }
-                          className="neu-inset w-full rounded px-2.5 py-1.5 text-xs text-[#1E293B] outline-none dark:text-[#FFF0F6]"
-                        />
-                        <input
-                          type="text"
-                          value={editRuleDraft.customPromptRule}
-                          onChange={(e) =>
-                            setEditRuleDraft({
-                              ...editRuleDraft,
-                              customPromptRule: e.target.value,
-                            })
-                          }
-                          placeholder="Custom AI prompt rule..."
-                          className="neu-inset w-full rounded px-2.5 py-1.5 text-xs text-[#1E293B] outline-none dark:text-[#FFF0F6]"
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void handleSaveRuleEdit(rule.id)}
-                            className="cursor-pointer rounded bg-[#2563EB] px-3 py-1 text-xs font-semibold text-white dark:bg-[#FF8EB4] dark:text-[#141414]"
-                          >
-                            Save Rule
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingRuleId(null)}
-                            className="neu-pill cursor-pointer rounded px-2.5 py-1 text-xs text-[#1E293B] dark:text-[#FFF0F6]"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col justify-between gap-2.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <p className="text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
-                              {rule.title}
-                            </p>
-                            <p className="mt-1 text-[11px] leading-relaxed text-[#475569] dark:text-[#E3AFC6]">
-                              {rule.summary}
-                            </p>
-                          </div>
-                          <input
-                            type="checkbox"
-                            checked={rule.enabled}
-                            onChange={() => void handleToggleRule(rule.id)}
-                            title={rule.enabled ? 'Disable rule' : 'Enable rule'}
-                            className="mt-0.5 h-4 w-4 shrink-0 accent-[#2563EB]"
-                          />
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 border-t border-[#CBD5E1]/70 pt-2 text-[11px] dark:border-white/10">
-                          <span className="font-medium text-[#2563EB] dark:text-[#F5EE9D]">
-                            {rule.isBuiltIn ? 'Core Built-in Rule' : 'Custom Control Rule'}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingRuleId(rule.id);
-                                setEditRuleDraft({
-                                  title: rule.title,
-                                  summary: rule.summary,
-                                  customPromptRule: rule.customPromptRule || '',
-                                });
-                              }}
-                              className="neu-pill inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-semibold text-[#1E293B] hover:text-[#2563EB] dark:text-[#FFF0F6]"
-                            >
-                              <Pencil className="h-3 w-3" />
-                              Edit
-                            </button>
-                            {!rule.isBuiltIn &&
-                              (confirmKey === delKey ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteRule(rule.id)}
-                                  className="rounded bg-red-600 px-2 py-0.5 font-semibold text-white"
-                                >
-                                  Confirm
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmKey(delKey)}
-                                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-red-200 px-2 py-0.5 font-semibold text-red-600 hover:bg-red-50 dark:border-red-500/30 dark:text-red-400"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                  Delete
-                                </button>
-                              ))}
-                          </div>
-                        </div>
-                      </div>
-                    )}
+            {/* Saved 5-Star Ratings per Offline Form University */}
+            <div className="neu-inset mt-4 rounded-xl border border-[#CBD5E1]/70 p-4 dark:border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/20 text-amber-500 dark:bg-amber-400/15 dark:text-[#FACC15]">
+                    <Star className="h-4.5 w-4.5 fill-current" />
                   </div>
-                );
-              })}
+                  <div>
+                    <h3 className="text-xs font-bold text-[#1E293B] dark:text-[#FFF0F6]">
+                      Offline Form University Ratings (5-Star)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-[#475569] dark:text-[#E3AFC6]">
+                      Rate each university&apos;s form quality (1–5 stars). Stars appear in the top-right corner of the university card on the Offline Form page.
+                    </p>
+                  </div>
+                </div>
+                <div className="relative w-full max-w-[220px]">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B] dark:text-[#E3AFC6]" />
+                  <input
+                    type="text"
+                    value={ratingSearch}
+                    onChange={(e) => setRatingSearch(e.target.value)}
+                    placeholder="Filter university..."
+                    className="neu-inset w-full rounded-lg py-1.5 pl-8 pr-3 text-xs text-[#1E293B] outline-none dark:text-[#FFF0F6]"
+                  />
+                </div>
+              </div>
+
+              {offlineRatingBundles.length === 0 ? (
+                <p className="mt-3 text-[11px] text-[#64748B] dark:text-[#E3AFC6]">
+                  No offline form universities found.
+                </p>
+              ) : (
+                <div className="mt-3 grid gap-2 md:grid-cols-2">
+                  {offlineRatingBundles.map((item) => (
+                    <div
+                      key={item.groupKey}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-[#CBD5E1]/60 bg-white/70 px-3 py-2 dark:border-white/10 dark:bg-white/5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-[#1E293B] dark:text-[#FFF0F6]">
+                          {item.universityName}
+                        </p>
+                        <p className="text-[10px] text-[#64748B] dark:text-[#E3AFC6]">
+                          {item.formCount} {item.formCount === 1 ? 'form' : 'forms'} •{' '}
+                          {item.rating > 0 ? `${item.rating}/5 stars` : 'Not rated'}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        {[1, 2, 3, 4, 5].map((starIdx) => (
+                          <button
+                            key={starIdx}
+                            type="button"
+                            disabled={busyKey === 'save-config'}
+                            onClick={() =>
+                              void handleSetUniversityRating(
+                                item.groupKey,
+                                item.universityName,
+                                starIdx
+                              )
+                            }
+                            title={`Set ${item.universityName} to ${starIdx} star${starIdx === 1 ? '' : 's'}`}
+                            aria-label={`Rate ${item.universityName} ${starIdx} out of 5 stars`}
+                            className="cursor-pointer rounded p-0.5 transition hover:scale-110 disabled:opacity-50"
+                          >
+                            <Star
+                              className={`h-4 w-4 ${
+                                starIdx <= item.rating
+                                  ? 'fill-[#FACC15] text-amber-500 dark:text-[#FACC15]'
+                                  : 'fill-transparent text-slate-300 hover:text-amber-400 dark:text-white/25'
+                              }`}
+                            />
+                          </button>
+                        ))}
+                        {item.rating > 0 && (
+                          <button
+                            type="button"
+                            disabled={busyKey === 'save-config'}
+                            onClick={() =>
+                              void handleSetUniversityRating(
+                                item.groupKey,
+                                item.universityName,
+                                0
+                              )
+                            }
+                            title="Clear rating"
+                            aria-label={`Clear rating for ${item.universityName}`}
+                            className="ml-1 cursor-pointer rounded p-0.5 text-slate-400 transition hover:text-red-500 disabled:opacity-50 dark:text-[#E3AFC6]/60 dark:hover:text-red-400"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-5">
+              <OfflineRulesManager
+                config={config}
+                uploadedUniversityNames={allUploadedUniversityRuleItems}
+                busyKey={busyKey}
+                onPersistConfig={persistConfig}
+                onNotify={onNotify}
+              />
             </div>
         </div>
       )}
@@ -3293,6 +3449,20 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                         </div>
 
                         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReviewFormTarget({
+                                id: f.id,
+                                formTitle: f.formTitle,
+                                universityName: f.universityName,
+                              })
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/10 px-2.5 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#2563EB]/15 dark:border-[#FF8EB4]/30 dark:bg-[#FF8EB4]/15 dark:text-[#FF8EB4]"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            Deep Review
+                          </button>
                           <button
                             type="button"
                             disabled={busyKey === `reanalyze-form-${f.id}`}
@@ -4124,6 +4294,26 @@ export function AdminSettingsPage({ onNotify, onConfigSaved }: AdminSettingsPage
                 ))}
               </div>
         </div>
+      )}
+
+      {reviewFormTarget && (
+        <OfflineFormReviewModal
+          formId={reviewFormTarget.id}
+          formTitle={reviewFormTarget.formTitle}
+          universityName={reviewFormTarget.universityName}
+          globalRules={config.offlineFormRules.map((r) => ({ id: r.id, title: r.title }))}
+          isAdmin={isAdmin}
+          onClose={() => setReviewFormTarget(null)}
+          onApproved={({ config: nextCfg }) => {
+            if (nextCfg) {
+              setConfig(nextCfg);
+              onConfigSaved?.(nextCfg);
+            }
+            void loadAllData();
+            onOfflineFormsChanged?.();
+          }}
+          onNotify={onNotify}
+        />
       )}
     </motion.div>
   );

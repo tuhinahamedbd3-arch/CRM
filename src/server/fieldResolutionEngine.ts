@@ -31,6 +31,7 @@ import {
   isResumeOrCvFilename,
   isStudentPhotoFilename,
 } from '../utils/docClassifier.ts';
+import { normalizeStoredNativeLanguage } from '../utils/nativeLanguage.ts';
 import {
   evaluateDocumentValidity,
   getTodayIsoDate,
@@ -2581,6 +2582,13 @@ export async function runFieldResolutionEngine(
     religion: pickPersonalExt('religion'),
     maritalStatus: pickPersonalExt('maritalStatus'),
     country: resolvedCountry,
+    nativeLanguage: normalizeStoredNativeLanguage(
+      pickPersonalExt('nativeLanguage'),
+      fields.nationality.value,
+      resolvedCountry,
+      resolvedAddrCountry,
+      fields.placeOfBirth.value
+    ),
     currentOccupation: pickPersonalExt('currentOccupation') || 'STUDENT',
     drugHistory: pickPersonalExt('drugHistory') || 'NO',
     physicalStatus: pickPersonalExt('physicalStatus') || 'HEALTHY',

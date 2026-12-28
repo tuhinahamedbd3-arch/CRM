@@ -1,3 +1,5 @@
+import { parseDownloadFilenameFromContentDisposition } from './guetFileRename';
+
 export function buildPortalAutofillUrl(
   rawUrl: string,
   params: {
@@ -180,7 +182,6 @@ export async function downloadApplicationOfflineForm(
 
   const blob = await resp.blob();
   const disp = resp.headers.get('Content-Disposition') || '';
-  const fnMatch = disp.match(/filename="([^"]+)"/i);
   const extFromMime = blob.type.includes('zip')
     ? 'zip'
     : blob.type.includes('wordprocessingml')
@@ -188,7 +189,10 @@ export async function downloadApplicationOfflineForm(
     : blob.type.includes('pdf')
     ? 'pdf'
     : 'docx';
-  const downloadName = fnMatch?.[1] || `FILLED_Offline_Form_${applicationId}.${extFromMime}`;
+  const downloadName = parseDownloadFilenameFromContentDisposition(
+    disp,
+    `Offline_Form_${applicationId}.${extFromMime}`
+  );
 
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

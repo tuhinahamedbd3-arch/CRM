@@ -27,6 +27,9 @@ interface MalishaEduHeroProps {
   backdropMode?: boolean;
   active?: boolean;
   heroTheme?: HeroAnimationTheme;
+  heroBloodDripEnabled?: boolean;
+  heroClickRippleEnabled?: boolean;
+  heroHighlightScrollEnabled?: boolean;
   heroFlagCountries?: string[];
 }
 
@@ -39,6 +42,9 @@ export function MalishaEduHero({
   backdropMode = false,
   active = true,
   heroTheme = 'neon_globe',
+  heroBloodDripEnabled = false,
+  heroClickRippleEnabled = true,
+  heroHighlightScrollEnabled = true,
   heroFlagCountries,
 }: MalishaEduHeroProps) {
   const [isoHovered, setIsoHovered] = useState(false);
@@ -168,19 +174,25 @@ export function MalishaEduHero({
     }
 
     const nowInit = performance.now();
-    // Seed gentle expanding ripples immediately so the surface is alive from frame 1
-    const impacts: WaveImpact[] = [
-      { tMs: nowInit - 650, strength: 0.95 },
-      { tMs: nowInit - 1650, strength: 0.85 },
-    ];
+    const isBloodDripActive = heroTheme === 'blood_drop' && heroBloodDripEnabled;
+    // Only seed expanding auto-ripples when an automatic drip/burst source is enabled
+    const impacts: WaveImpact[] =
+      heroTheme === 'blood_drop' && !isBloodDripActive
+        ? []
+        : [
+            { tMs: nowInit - 650, strength: 0.95 },
+            { tMs: nowInit - 1650, strength: 0.85 },
+          ];
     const manualImpacts: WaveImpact[] = [];
 
-    waterClickInjectRef.current = (x: number, y: number) => {
-      if (y >= poolTop) {
-        manualImpacts.push({ tMs: performance.now(), x, y, strength: 0.95 });
-        if (manualImpacts.length > 4) manualImpacts.shift();
-      }
-    };
+    waterClickInjectRef.current = heroClickRippleEnabled
+      ? (x: number, y: number) => {
+          const rippleY =
+            y >= poolTop ? y : poolTop + Math.min(Math.max(poolH * 0.40, 68), 155);
+          manualImpacts.push({ tMs: performance.now(), x, y: rippleY, strength: 1.0 });
+          if (manualImpacts.length > 5) manualImpacts.shift();
+        }
+      : null;
 
     rebuildGrid();
     const ro = new ResizeObserver(rebuildGrid);
@@ -949,8 +961,8 @@ export function MalishaEduHero({
       const cyclePos = (elapsed % CYCLE_MS) / CYCLE_MS;
 
       if (heroTheme === 'blood_drop') {
-        // Trigger one crimson ripple wave each time the blood drop strikes the pool
-        if (cyclePos >= FALL_END && impactFiredForCycle !== cycleIdx) {
+        // Trigger crimson auto-ripple only when Blood Drip Effect is enabled in Control Panel
+        if (isBloodDripActive && cyclePos >= FALL_END && impactFiredForCycle !== cycleIdx) {
           impactFiredForCycle = cycleIdx;
           splashX = targetImpactX;
           splashY = targetImpactY;
@@ -1152,69 +1164,71 @@ export function MalishaEduHero({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       if (heroTheme === 'blood_drop') {
-        const splashAge = now - splashStartMs;
-        drawBloodPoolPuddle(targetImpactX, targetImpactY, splashAge);
+        if (isBloodDripActive) {
+          const splashAge = now - splashStartMs;
+          drawBloodPoolPuddle(targetImpactX, targetImpactY, splashAge);
 
-        if (cyclePos < SWELL_END) {
-          const u = cyclePos / SWELL_END;
-          const swell = Math.pow(u, 0.72);
-          const sag = 1.8 + Math.pow(u, 3.0) * 16.5;
-          const rx = 1.5 + swell * 4.5;
-          const ry = 1.5 + swell * 5.6;
-          const pinch = u > 0.86 ? (u - 0.86) / 0.14 : 0;
-          const neckHalfW = Math.max(0.85, (4.1 - pinch * 3.2) * Math.min(1, u * 2.5));
-          drawPureBloodDrop(
-            originX,
-            originY + sag,
-            rx,
-            ry,
-            true,
-            originY,
-            neckHalfW
-          );
-        } else if (cyclePos < FALL_END) {
-          const uFall = (cyclePos - SWELL_END) / (FALL_END - SWELL_END);
-          if (uFall < 0.28) {
-            const rFade = 1 - uFall / 0.28;
+          if (cyclePos < SWELL_END) {
+            const u = cyclePos / SWELL_END;
+            const swell = Math.pow(u, 0.72);
+            const sag = 1.8 + Math.pow(u, 3.0) * 16.5;
+            const rx = 1.5 + swell * 4.5;
+            const ry = 1.5 + swell * 5.6;
+            const pinch = u > 0.86 ? (u - 0.86) / 0.14 : 0;
+            const neckHalfW = Math.max(0.85, (4.1 - pinch * 3.2) * Math.min(1, u * 2.5));
             drawPureBloodDrop(
               originX,
-              originY + 2.2 * rFade,
-              2.2 * rFade + 0.5,
-              2.4 * rFade + 0.5,
+              originY + sag,
+              rx,
+              ry,
               true,
               originY,
-              1.2 * rFade
+              neckHalfW
+            );
+          } else if (cyclePos < FALL_END) {
+            const uFall = (cyclePos - SWELL_END) / (FALL_END - SWELL_END);
+            if (uFall < 0.28) {
+              const rFade = 1 - uFall / 0.28;
+              drawPureBloodDrop(
+                originX,
+                originY + 2.2 * rFade,
+                2.2 * rFade + 0.5,
+                2.4 * rFade + 0.5,
+                true,
+                originY,
+                1.2 * rFade
+              );
+            }
+
+            const startFallY = originY + 17;
+            const fallDist = Math.max(24, targetImpactY - startFallY);
+            const dropY = startFallY + fallDist * (0.14 * uFall + 0.86 * uFall * uFall);
+            const stretch = 1 + uFall * 0.26;
+            drawPureBloodDrop(
+              originX,
+              dropY,
+              4.9 / Math.sqrt(stretch),
+              6.6 * stretch,
+              false,
+              originY,
+              0
             );
           }
 
-          const startFallY = originY + 17;
-          const fallDist = Math.max(24, targetImpactY - startFallY);
-          const dropY = startFallY + fallDist * (0.14 * uFall + 0.86 * uFall * uFall);
-          const stretch = 1 + uFall * 0.26;
-          drawPureBloodDrop(
-            originX,
-            dropY,
-            4.9 / Math.sqrt(stretch),
-            6.6 * stretch,
-            false,
-            originY,
-            0
-          );
-        }
-
-        if (splashAge >= 0 && splashAge < 230) {
-          const sp = splashAge / 230;
-          const arc = Math.sin(sp * Math.PI);
-          const beadR = 2.6 * (1 - sp * 0.55);
-          drawPureBloodDrop(
-            splashX,
-            splashY - arc * 11,
-            beadR,
-            beadR * 1.14,
-            false,
-            originY,
-            0
-          );
+          if (splashAge >= 0 && splashAge < 230) {
+            const sp = splashAge / 230;
+            const arc = Math.sin(sp * Math.PI);
+            const beadR = 2.6 * (1 - sp * 0.55);
+            drawPureBloodDrop(
+              splashX,
+              splashY - arc * 11,
+              beadR,
+              beadR * 1.14,
+              false,
+              originY,
+              0
+            );
+          }
         }
       } else {
         for (let i = 0; i < flagBalls.length; i += 1) {
@@ -1325,7 +1339,7 @@ export function MalishaEduHero({
       ro.disconnect();
       waterClickInjectRef.current = null;
     };
-  }, [backdropMode, heroTheme, flagCountriesKey, activeFlagCountries]);
+  }, [backdropMode, heroTheme, heroBloodDripEnabled, heroClickRippleEnabled, flagCountriesKey, activeFlagCountries]);
 
   const getLocalPoint = (clientX: number, clientY: number): Point2D | null => {
     const rect = sectionRef.current?.getBoundingClientRect();
@@ -1350,7 +1364,11 @@ export function MalishaEduHero({
           : undefined
       }
       className={`relative flex min-h-[calc(100vh-5.5rem)] w-full flex-col items-center justify-center overflow-hidden rounded-2xl border border-slate-200/90 bg-white px-4 py-14 text-[#141414] shadow-sm select-none sm:px-8 md:min-h-[calc(100vh-3rem)] lg:py-20 dark:border-slate-200/30 dark:bg-white ${
-        backdropMode ? 'pointer-events-none' : heroTheme === 'neon_globe' ? 'cursor-pointer' : ''
+        backdropMode
+          ? 'pointer-events-none'
+          : heroTheme === 'neon_globe' || heroClickRippleEnabled
+          ? 'cursor-pointer'
+          : ''
       }`}
     >
       <div
@@ -1593,44 +1611,46 @@ export function MalishaEduHero({
                 </g>
               </g>
             ) : heroTheme === 'blood_drop' ? (
-              <g mask={`url(#isoSLetterMask${gradSuffix})`} className="pointer-events-none">
-                <g transform="matrix(0.894, -0.447, 0, 1, 228, 104)">
-                  {/* Soft Crimson Bruise & Blood Seep Around the Gash */}
-                  <circle cx="-109" cy="154" r="24" fill={`url(#isoSWoundStain${gradSuffix})`} />
+              heroBloodDripEnabled ? (
+                <g mask={`url(#isoSLetterMask${gradSuffix})`} className="pointer-events-none">
+                  <g transform="matrix(0.894, -0.447, 0, 1, 228, 104)">
+                    {/* Soft Crimson Bruise & Blood Seep Around the Gash */}
+                    <circle cx="-109" cy="154" r="24" fill={`url(#isoSWoundStain${gradSuffix})`} />
 
-                  {/* Fine Fracture Lines Radiating From Wound */}
-                  <path
-                    d="M-125,147 L-131,141 M-118,144 L-121,135 M-95,149 L-89,144 M-99,156 L-92,160"
-                    stroke="#7F1D1D"
-                    strokeWidth="1.25"
-                    strokeLinecap="round"
-                    fill="none"
-                    opacity="0.82"
-                  />
+                    {/* Fine Fracture Lines Radiating From Wound */}
+                    <path
+                      d="M-125,147 L-131,141 M-118,144 L-121,135 M-95,149 L-89,144 M-99,156 L-92,160"
+                      stroke="#7F1D1D"
+                      strokeWidth="1.25"
+                      strokeLinecap="round"
+                      fill="none"
+                      opacity="0.82"
+                    />
 
-                  {/* Raw Jagged Wound Cut Across Bottom Belly of 'S' */}
-                  <path
-                    d="M-126,148 L-117,152 L-112,149 L-105,155 L-98,151 L-92,155 L-99,158 L-106,161 L-114,157 L-121,158 Z"
-                    fill="#4A040A"
-                    stroke="#B91C1C"
-                    strokeWidth="1.8"
-                    strokeLinejoin="round"
-                  />
+                    {/* Raw Jagged Wound Cut Across Bottom Belly of 'S' */}
+                    <path
+                      d="M-126,148 L-117,152 L-112,149 L-105,155 L-98,151 L-92,155 L-99,158 L-106,161 L-114,157 L-121,158 Z"
+                      fill="#4A040A"
+                      stroke="#B91C1C"
+                      strokeWidth="1.8"
+                      strokeLinejoin="round"
+                    />
 
-                  {/* Fresh Wet Blood Trickle Seeping Down to Drip Origin */}
-                  <path
-                    d="M-112,155 C-113,161 -110,166 -108.5,172 L-104.5,172 C-105,165 -103,160 -104,155 Z"
-                    fill="#B91C1C"
-                  />
-                  <path
-                    d="M-108,156 L-107,169"
-                    stroke="#FCA5A5"
-                    strokeWidth="0.95"
-                    strokeLinecap="round"
-                    opacity="0.72"
-                  />
+                    {/* Fresh Wet Blood Trickle Seeping Down to Drip Origin */}
+                    <path
+                      d="M-112,155 C-113,161 -110,166 -108.5,172 L-104.5,172 C-105,165 -103,160 -104,155 Z"
+                      fill="#B91C1C"
+                    />
+                    <path
+                      d="M-108,156 L-107,169"
+                      stroke="#FCA5A5"
+                      strokeWidth="0.95"
+                      strokeLinecap="round"
+                      opacity="0.72"
+                    />
+                  </g>
                 </g>
-              </g>
+              ) : null
             ) : (
               <g mask={`url(#isoSLetterMask${gradSuffix})`} className="pointer-events-none">
                 <g transform="matrix(0.894, -0.447, 0, 1, 228, 104)">
@@ -1699,8 +1719,19 @@ export function MalishaEduHero({
           className="mt-1 max-w-xl text-balance text-xs font-semibold uppercase leading-relaxed tracking-[0.07em] text-[#1A1A1A] sm:mt-2 sm:text-sm"
         >
           INTERNATIONAL ADMISSIONS PLATFORM THAT{' '}
-          <span className="inline-block border border-[#141414]/20 bg-[#EFE94E] px-2 py-0.5 font-bold text-[#111111] shadow-[2px_2px_0_rgba(15,23,42,0.14)]">
-            MOVES APPLICATIONS FASTER,
+          <span className="relative inline-block overflow-hidden align-middle border border-[#141414]/20 bg-[#EFE94E] px-2 py-0.5 font-bold text-[#111111] shadow-[2px_2px_0_rgba(15,23,42,0.14)]">
+            {heroHighlightScrollEnabled && !backdropMode ? (
+              <>
+                <span aria-hidden="true" className="invisible inline-block whitespace-nowrap">
+                  MOVES APPLICATIONS FASTER,
+                </span>
+                <span className="animate-hero-highlight-marquee absolute inset-0 flex items-center justify-center whitespace-nowrap px-2">
+                  MOVES APPLICATIONS FASTER,
+                </span>
+              </>
+            ) : (
+              <span className="whitespace-nowrap">MOVES APPLICATIONS FASTER,</span>
+            )}
           </span>
           <br />
           NOT PAPERWORK.

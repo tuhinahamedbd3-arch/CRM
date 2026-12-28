@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { GraduationCap, LogOut, Menu, Moon, Shield, Sun, X } from 'lucide-react';
+import { LogOut, Menu, Moon, Shield, Sun, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './lib/authContext';
 import { REQUIRE_LOGIN } from './lib/authConfig';
 import { DashboardPage } from './components/DashboardPage';
@@ -10,6 +10,7 @@ import { StudentDetailPage } from './components/StudentDetailPage';
 import { AdminSettingsPage } from './components/AdminSettingsPage';
 import { OfflineFormPage } from './components/OfflineFormPage';
 import { FileRenameGuetPage } from './components/FileRenameGuetPage';
+import { WorkPortfolioPage } from './components/WorkPortfolioPage';
 import { UniversityVaultModal } from './components/UniversityVaultModal';
 import {
   HeaderNavSwitcher,
@@ -35,12 +36,16 @@ function AuthenticatedAppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [vaultOpen, setVaultOpen] = useState(false);
+  const [offlineFormsRefreshKey, setOfflineFormsRefreshKey] = useState(0);
   const mainRevealRef = useRef<HTMLDivElement | null>(null);
   const hasMountedRevealRef = useRef(false);
   const [crmBrand, setCrmBrand] = useState({
     agencyName: DEFAULT_CRM_CONTROL_CONFIG.agencyName,
     agencySubtitle: DEFAULT_CRM_CONTROL_CONFIG.agencySubtitle,
     heroTheme: DEFAULT_CRM_CONTROL_CONFIG.heroTheme,
+    heroBloodDripEnabled: DEFAULT_CRM_CONTROL_CONFIG.heroBloodDripEnabled,
+    heroClickRippleEnabled: DEFAULT_CRM_CONTROL_CONFIG.heroClickRippleEnabled,
+    heroHighlightScrollEnabled: DEFAULT_CRM_CONTROL_CONFIG.heroHighlightScrollEnabled,
     heroFlagCountries: DEFAULT_CRM_CONTROL_CONFIG.heroFlagCountries,
   });
 
@@ -54,6 +59,15 @@ function AuthenticatedAppShell() {
             agencyName: res.config.agencyName,
             agencySubtitle: res.config.agencySubtitle,
             heroTheme: res.config.heroTheme,
+            heroBloodDripEnabled: Boolean(res.config.heroBloodDripEnabled),
+            heroClickRippleEnabled:
+              typeof res.config.heroClickRippleEnabled === 'boolean'
+                ? res.config.heroClickRippleEnabled
+                : true,
+            heroHighlightScrollEnabled:
+              typeof res.config.heroHighlightScrollEnabled === 'boolean'
+                ? res.config.heroHighlightScrollEnabled
+                : true,
             heroFlagCountries: res.config.heroFlagCountries,
           });
         }
@@ -67,6 +81,15 @@ function AuthenticatedAppShell() {
           agencyName: detail.agencyName,
           agencySubtitle: detail.agencySubtitle,
           heroTheme: detail.heroTheme,
+          heroBloodDripEnabled: Boolean(detail.heroBloodDripEnabled),
+          heroClickRippleEnabled:
+            typeof detail.heroClickRippleEnabled === 'boolean'
+              ? detail.heroClickRippleEnabled
+              : true,
+          heroHighlightScrollEnabled:
+            typeof detail.heroHighlightScrollEnabled === 'boolean'
+              ? detail.heroHighlightScrollEnabled
+              : true,
           heroFlagCountries: detail.heroFlagCountries,
         });
       }
@@ -156,6 +179,7 @@ function AuthenticatedAppShell() {
         if (
           prev.has('offline-forms') &&
           prev.has('file-rename-guet') &&
+          prev.has('portfolio') &&
           prev.has('settings')
         ) {
           return prev;
@@ -163,6 +187,7 @@ function AuthenticatedAppShell() {
         const next = new Set(prev);
         next.add('offline-forms');
         next.add('file-rename-guet');
+        next.add('portfolio');
         next.add('settings');
         return next;
       });
@@ -215,8 +240,12 @@ function AuthenticatedAppShell() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-white dark:bg-[#170B12]">
         <div className="space-y-3 text-center">
-          <div className="neu-pill mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-[#0B1F3A] dark:text-[#EFE94E]">
-            <GraduationCap className="h-6 w-6 animate-pulse" />
+          <div className="neu-pill mx-auto flex h-16 w-28 items-center justify-center overflow-hidden rounded-2xl bg-white p-2 dark:bg-white/95">
+            <img
+              src="/assets/aistudio/logo_0cf141de.png"
+              alt="MalishaEdu Logo"
+              className="h-full w-full animate-pulse object-contain"
+            />
           </div>
           <p className="font-serif-display text-lg font-semibold text-[#1E293B] dark:text-[#FFF0F6]">
             Loading Student Application CRM...
@@ -234,8 +263,12 @@ function AuthenticatedAppShell() {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           className="neu-card w-full max-w-md rounded-3xl p-8 text-center"
         >
-          <div className="neu-pill mx-auto flex h-16 w-16 items-center justify-center rounded-full text-[#2563EB] dark:text-[#EFE94E]">
-            <GraduationCap className="h-7 w-7" />
+          <div className="neu-pill mx-auto flex h-20 w-36 items-center justify-center overflow-hidden rounded-2xl bg-white p-2.5 dark:bg-white/95">
+            <img
+              src="/assets/aistudio/logo_0cf141de.png"
+              alt="MalishaEdu Logo"
+              className="h-full w-full object-contain"
+            />
           </div>
 
           <p className="mt-4 text-[11px] font-bold uppercase tracking-[0.22em] text-[#475569] dark:text-[#E3AFC6]">
@@ -287,7 +320,7 @@ function AuthenticatedAppShell() {
       {/* Top Brand + Workspace Nav */}
       <div>
         <div
-          className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-4 py-4 select-none dark:border-[#FF8EB4]/20 dark:bg-[#2A1421]"
+          className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-3.5 py-3.5 select-none dark:border-[#FF8EB4]/20 dark:bg-[#2A1421]"
           onDoubleClick={() => {
             if (staffUser.role === 'admin') setVaultOpen(true);
           }}
@@ -304,9 +337,13 @@ function AuthenticatedAppShell() {
                   ? 'Double-click or press Ctrl+Shift+U for University Vault'
                   : crmBrand.agencyName
               }
-              className="neu-pill flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[#2563EB] dark:text-[#EFE94E]"
+              className="neu-pill flex h-11 w-[68px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-white p-1 dark:bg-white/95"
             >
-              <GraduationCap className="h-5 w-5" />
+              <img
+                src="/assets/aistudio/logo_0cf141de.png"
+                alt="MalishaEdu Logo"
+                className="h-full w-full object-contain"
+              />
             </button>
             <div className="min-w-0">
               <span className="font-serif-display block truncate text-[15px] font-bold leading-tight text-[#141414] dark:text-[#FFF0F6]">
@@ -386,8 +423,12 @@ function AuthenticatedAppShell() {
       {/* Mobile Compact Header Bar (< md) */}
       <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-4 py-2.5 shadow-[0_6px_16px_rgba(145,160,185,0.28)] backdrop-blur-md md:hidden dark:border-[#FF8EB4]/40 dark:bg-[#24111C]/95">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="neu-pill flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#2563EB] dark:text-[#EFE94E]">
-            <GraduationCap className="h-4 w-4" />
+          <div className="neu-pill flex h-9 w-[54px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-1 dark:bg-white/95">
+            <img
+              src="/assets/aistudio/logo_0cf141de.png"
+              alt="MalishaEdu Logo"
+              className="h-full w-full object-contain"
+            />
           </div>
           <span className="font-serif-display truncate text-sm font-bold text-[#1E293B] dark:text-[#FFF0F6]">
             {crmBrand.agencyName}
@@ -440,7 +481,7 @@ function AuthenticatedAppShell() {
       <main className="relative min-w-0 flex-1 overflow-x-hidden bg-white px-4 py-6 sm:px-6 lg:px-8 dark:bg-[#170B12]">
         <div
           className={`relative z-10 mx-auto w-full ${
-            (activeTab === 'dashboard' || activeTab === 'students') &&
+            (activeTab === 'dashboard' || activeTab === 'students' || activeTab === 'portfolio') &&
             selectedStudentId === null
               ? 'max-w-none'
               : 'max-w-6xl'
@@ -476,6 +517,9 @@ function AuthenticatedAppShell() {
                 <DashboardPage
                   active={selectedStudentId === null && activeTab === 'dashboard'}
                   heroTheme={crmBrand.heroTheme}
+                  heroBloodDripEnabled={crmBrand.heroBloodDripEnabled}
+                  heroClickRippleEnabled={crmBrand.heroClickRippleEnabled}
+                  heroHighlightScrollEnabled={crmBrand.heroHighlightScrollEnabled}
                   heroFlagCountries={crmBrand.heroFlagCountries}
                   onSelectStudent={(id) => setSelectedStudentId(id)}
                   onNavigateTab={(tab) => handleSelectNav(tab)}
@@ -530,7 +574,11 @@ function AuthenticatedAppShell() {
                     : 'hidden'
                 }
               >
-                <OfflineFormPage onNotify={notify} />
+                <OfflineFormPage
+                  mode="viewer"
+                  refreshKey={offlineFormsRefreshKey}
+                  onNotify={notify}
+                />
               </div>
             )}
 
@@ -546,6 +594,22 @@ function AuthenticatedAppShell() {
               </div>
             )}
 
+            {visitedTabs.has('portfolio') && (
+              <div
+                className={
+                  selectedStudentId === null && activeTab === 'portfolio'
+                    ? 'block'
+                    : 'hidden'
+                }
+              >
+                <WorkPortfolioPage
+                  active={selectedStudentId === null && activeTab === 'portfolio'}
+                  onSelectStudent={(id) => setSelectedStudentId(id)}
+                  onNotify={notify}
+                />
+              </div>
+            )}
+
             {visitedTabs.has('settings') && (
               <div
                 className={
@@ -556,11 +620,21 @@ function AuthenticatedAppShell() {
               >
                 <AdminSettingsPage
                   onNotify={notify}
+                  onOfflineFormsChanged={() => setOfflineFormsRefreshKey((k) => k + 1)}
                   onConfigSaved={(cfg) =>
                     setCrmBrand({
                       agencyName: cfg.agencyName,
                       agencySubtitle: cfg.agencySubtitle,
                       heroTheme: cfg.heroTheme,
+                      heroBloodDripEnabled: Boolean(cfg.heroBloodDripEnabled),
+                      heroClickRippleEnabled:
+                        typeof cfg.heroClickRippleEnabled === 'boolean'
+                          ? cfg.heroClickRippleEnabled
+                          : true,
+                      heroHighlightScrollEnabled:
+                        typeof cfg.heroHighlightScrollEnabled === 'boolean'
+                          ? cfg.heroHighlightScrollEnabled
+                          : true,
                       heroFlagCountries: cfg.heroFlagCountries,
                     })
                   }

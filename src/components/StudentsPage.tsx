@@ -1364,11 +1364,11 @@ export function StudentsPage({
 
       {/* Loading / Empty / Cards */}
       {loading ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {[1, 2, 3].map((i) => (
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 min-[1480px]:grid-cols-5">
+          {[1, 2, 3, 4].map((i) => (
             <div
               key={i}
-              className="neu-card h-52 animate-pulse rounded-2xl"
+              className="neu-card h-32 animate-pulse rounded-xl"
             />
           ))}
         </div>
@@ -1390,7 +1390,7 @@ export function StudentsPage({
           </button>
         </div>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 min-[1460px]:grid-cols-4">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 min-[1480px]:grid-cols-5">
           {filteredStudents.map((s) => {
             const app = s.primaryApplication;
             const status = app?.status || 'Draft';
@@ -1402,25 +1402,25 @@ export function StudentsPage({
             return (
               <div
                 key={s.id}
-                className={`flex flex-col justify-between rounded-2xl p-4 ${
+                className={`flex flex-col justify-between rounded-xl p-2.5 ${
                   editMode && isSelected
                     ? 'crm-hover-card border-2 border-red-500 bg-red-50/45 shadow-md dark:border-red-400/70 dark:bg-red-950/20'
                     : 'neu-card crm-hover-card'
                 }`}
               >
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1 min-w-0">
                       {editMode && (
                         <input
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => toggleStudentSelection(s.id)}
                           aria-label={`Select ${s.fullName}`}
-                          className="h-3.5 w-3.5 cursor-pointer rounded border-[#141414]/30 accent-red-600"
+                          className="h-3 w-3 cursor-pointer rounded border-[#141414]/30 accent-red-600"
                         />
                       )}
-                      <span className="font-mono-tabular truncate rounded bg-[#F5EE9D] px-2 py-0.5 text-[11px] font-semibold tracking-wide text-[#141414] dark:bg-[#190C14] dark:text-[#EFE94E]">
+                      <span className="font-mono-tabular truncate rounded bg-[#F5EE9D] px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-[#141414] dark:bg-[#190C14] dark:text-[#EFE94E]">
                         {s.passportNumber || 'NO PASSPORT'}
                       </span>
                     </div>
@@ -1436,7 +1436,7 @@ export function StudentsPage({
                             )
                           }
                           aria-label={`Change application status for ${s.fullName}`}
-                          className={`cursor-pointer rounded-lg border px-2 py-0.5 text-xs font-semibold outline-none disabled:opacity-60 ${STATUS_SELECT_CLS[status]}`}
+                          className={`cursor-pointer rounded-md border px-1.5 py-0.5 text-[10px] font-semibold outline-none disabled:opacity-60 ${STATUS_SELECT_CLS[status]}`}
                         >
                           {APPLICATION_STATUS_OPTIONS.map((opt) => (
                             <option key={opt} value={opt}>
@@ -1446,7 +1446,7 @@ export function StudentsPage({
                         </select>
                       ) : (
                         <span
-                          className={`rounded-lg border px-2 py-0.5 text-xs font-semibold ${STATUS_SELECT_CLS.Draft}`}
+                          className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${STATUS_SELECT_CLS.Draft}`}
                         >
                           Draft
                         </span>
@@ -1459,15 +1459,15 @@ export function StudentsPage({
                           }
                           aria-label={`Move ${s.fullName} to Trash`}
                           title={`Move ${s.fullName} to Trash`}
-                          className="rounded-lg p-1 text-red-500 transition hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40"
+                          className="rounded-md p-0.5 text-red-500 transition hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2">
                     <StudentPhotoThumb
                       src={
                         thumbPath
@@ -1475,33 +1475,40 @@ export function StudentsPage({
                           : undefined
                       }
                       name={s.fullName}
-                      size="card"
+                      size="row"
                     />
                     <button
                       type="button"
                       onClick={() =>
                         editMode ? toggleStudentSelection(s.id) : onSelectStudent(s.id)
                       }
-                      className="line-clamp-2 text-left font-serif-display text-[15px] font-bold leading-snug text-[#141414] hover:text-[#7F1D1D] hover:underline dark:text-[#FFF0F6] dark:hover:text-[#FDA4AF]"
+                      className="line-clamp-1 text-left font-serif-display text-xs font-bold leading-tight text-[#141414] hover:text-[#7F1D1D] hover:underline dark:text-[#FFF0F6] dark:hover:text-[#FDA4AF]"
+                      title={s.fullName}
                     >
                       {s.fullName}
                     </button>
                   </div>
 
-                  <div className="space-y-0.5 border-t border-slate-300/60 pt-2.5 text-xs dark:border-white/10">
-                    <p className="truncate font-semibold text-[#141414] dark:text-[#FFF0F6]">
+                  <div className="space-y-0.5 border-t border-slate-300/60 pt-1.5 text-[11px] dark:border-white/10">
+                    <p
+                      className="truncate text-[11px] font-semibold leading-tight text-[#141414] dark:text-[#FFF0F6]"
+                      title={app?.universityName || 'Unassigned University'}
+                    >
                       {app?.universityName || 'Unassigned University'}
                     </p>
-                    <p className="truncate text-[11px] text-[#2E1320] dark:text-[#E3AFC6]">
+                    <p
+                      className="truncate text-[10px] leading-tight text-[#2E1320] dark:text-[#E3AFC6]"
+                      title={app?.majorName || 'Unassigned Major'}
+                    >
                       {app?.majorName || 'Unassigned Major'}
                     </p>
                     {app && !app.portalUrl && !app.hasCredentials && (
-                      <p className="text-[11px] font-semibold text-[#141414] dark:text-[#F5EE9D]">
+                      <p className="truncate text-[10px] font-semibold leading-tight text-[#141414] dark:text-[#F5EE9D]">
                         Offline Form Only (No Portal)
                       </p>
                     )}
                     {readiness && (
-                      <p className="tabular-nums pt-0.5 text-[11px] leading-snug">
+                      <p className="truncate tabular-nums text-[10px] leading-tight">
                         <span
                           className={
                             readiness.readyCount === readiness.totalCount &&
@@ -1516,7 +1523,7 @@ export function StudentsPage({
                         {readiness.hasExpiredAlert && (
                           <span className="font-semibold text-red-600 dark:text-red-400">
                             {' '}
-                            · Compliance Expired
+                            · Expired
                           </span>
                         )}
                         {!readiness.hasExpiredAlert && readiness.expiringCount > 0 && (
@@ -1528,9 +1535,9 @@ export function StudentsPage({
                         {readiness.missingLabels.length > 0 && (
                           <span className="text-slate-500 dark:text-[#E3AFC6]/80">
                             {' '}
-                            · Missing: {readiness.missingLabels.slice(0, 2).join(', ')}
-                            {readiness.missingLabels.length > 2
-                              ? ` +${readiness.missingLabels.length - 2}`
+                            · Missing: {readiness.missingLabels.slice(0, 1).join(', ')}
+                            {readiness.missingLabels.length > 1
+                              ? ` +${readiness.missingLabels.length - 1}`
                               : ''}
                           </span>
                         )}
@@ -1540,91 +1547,94 @@ export function StudentsPage({
                 </div>
 
                 {editMode && isConfirmingDel ? (
-                  <div className="mt-5 flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 dark:border-red-500/30 dark:bg-red-950/40">
-                    <span className="text-xs font-semibold text-red-800 dark:text-red-200">
-                      Move to 30-day Trash?
+                  <div className="mt-2 flex items-center justify-between gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 dark:border-red-500/30 dark:bg-red-950/40">
+                    <span className="text-[10px] font-semibold text-red-800 dark:text-red-200">
+                      Move to Trash?
                     </span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
                         disabled={isDeleting}
                         onClick={() => void handleDeleteSingleStudent(s)}
-                        className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-red-700 disabled:opacity-50"
                       >
-                        {isDeleting && <Loader2 className="h-3 w-3 animate-spin" />}
+                        {isDeleting && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
                         <span>Move</span>
                       </button>
                       <button
                         type="button"
                         disabled={isDeleting}
                         onClick={() => setConfirmDeleteStudentId(null)}
-                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 dark:border-white/15 dark:bg-[#2A1421] dark:text-slate-200"
+                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-white/15 dark:bg-[#2A1421] dark:text-slate-200"
                       >
                         Cancel
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <div className="mt-3.5 flex items-center gap-1.5">
+                  <div className="mt-2 flex items-center justify-between gap-1.5">
                     {status !== 'Draft' && status !== 'Rejected' ? (
                       <button
                         type="button"
                         disabled
                         aria-disabled="true"
-                        className="inline-flex flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        className="inline-flex shrink-0 cursor-not-allowed items-center justify-center gap-1 whitespace-nowrap rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-950/40 dark:text-emerald-300"
                       >
-                        <Check className="h-3.5 w-3.5" />
-                        <span className="truncate">{status}</span>
+                        <Check className="h-3 w-3" />
+                        <span>{status}</span>
                       </button>
                     ) : (
                       <button
                         type="button"
                         disabled={applyingId === app?.id}
                         onClick={() => handleApplyClick(s)}
-                        className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-[#F59E0B] via-[#FBBF24] to-[#EAB308] px-3 py-1.5 text-xs font-bold text-[#141414] shadow-[0_3px_10px_rgba(245,158,11,0.28)] transition hover:from-[#D97706] hover:via-[#F59E0B] hover:to-[#CA8A04] disabled:opacity-60 dark:from-[#EFE94E] dark:via-[#FACC15] dark:to-[#EAB308] dark:text-[#141414] dark:hover:from-[#fde047] dark:hover:to-[#facc15]"
+                        className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-md bg-gradient-to-r from-[#F59E0B] via-[#FBBF24] to-[#EAB308] px-2.5 py-1 text-[11px] font-bold text-[#141414] shadow-[0_2px_6px_rgba(245,158,11,0.28)] transition hover:from-[#D97706] hover:via-[#F59E0B] hover:to-[#CA8A04] disabled:opacity-60 dark:from-[#EFE94E] dark:via-[#FACC15] dark:to-[#EAB308] dark:text-[#141414] dark:hover:from-[#fde047] dark:hover:to-[#facc15]"
                       >
                         {applyingId === app?.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <Loader2 className="h-3 w-3 animate-spin" />
                         ) : app && !app.portalUrl && !app.hasCredentials ? (
-                          <Download className="h-3.5 w-3.5" />
+                          <Download className="h-3 w-3" />
                         ) : (
-                          <ExternalLink className="h-3.5 w-3.5" />
+                          <ExternalLink className="h-3 w-3" />
                         )}
-                        {applyingId === app?.id
-                          ? app && !app.portalUrl && !app.hasCredentials
-                            ? 'Auto-Filling...'
-                            : 'Decrypting...'
-                          : 'Apply'}
+                        <span>
+                          {applyingId === app?.id
+                            ? app && !app.portalUrl && !app.hasCredentials
+                              ? 'Filling...'
+                              : 'Opening...'
+                            : 'Apply'}
+                        </span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setCrossCheckStudentId(s.id)}
-                      aria-label={`Pre-submission cross-check for ${s.fullName}`}
-                      title="Pre-Submission Cross-Check (JPG / PDF)"
-                      className="neu-pill inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#103945] dark:text-[#EFE94E]"
-                    >
-                      <ClipboardCheck className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSelectStudent(s.id)}
-                      aria-label="Inspect full portfolio"
-                      className="neu-pill inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#1E293B] dark:text-[#FFF0F6]"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                    </button>
-                    {editMode && (
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteStudentId(s.id)}
-                        aria-label={`Move ${s.fullName} to Trash`}
-                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-950/35 dark:text-red-300"
+                        onClick={() => setCrossCheckStudentId(s.id)}
+                        aria-label={`Pre-submission cross-check for ${s.fullName}`}
+                        title="Pre-Submission Cross-Check (JPG / PDF)"
+                        className="neu-pill inline-flex shrink-0 items-center justify-center rounded-md px-2 py-1 text-[11px] font-medium text-[#103945] dark:text-[#EFE94E]"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Trash</span>
+                        <ClipboardCheck className="h-3 w-3" />
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => onSelectStudent(s.id)}
+                        aria-label="Inspect full portfolio"
+                        className="neu-pill inline-flex shrink-0 items-center justify-center rounded-md px-2 py-1 text-[11px] font-medium text-[#1E293B] dark:text-[#FFF0F6]"
+                      >
+                        <Eye className="h-3 w-3" />
+                      </button>
+                      {editMode && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteStudentId(s.id)}
+                          aria-label={`Move ${s.fullName} to Trash`}
+                          className="inline-flex shrink-0 items-center justify-center gap-0.5 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[10px] font-semibold text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-950/35 dark:text-red-300"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

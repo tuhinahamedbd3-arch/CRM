@@ -1,9 +1,6 @@
 import crypto from 'node:crypto';
-import path from 'node:path';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import JSZip from 'jszip';
-import mammoth from 'mammoth';
-import { PDFDocument } from 'pdf-lib';
 import {
   GUET_DOC_SLOTS,
   VALID_GUET_SLOT_KEYS,
@@ -13,7 +10,20 @@ import {
   type GuetScannedFileItem,
   type GuetSlotAssignment,
 } from '../utils/guetFileRename.ts';
-import { getRuntimeCrmConfig } from './runtimeConfig.ts';
+import {
+  buildOptimizedFileContentParts,
+  chunkFilesIntoBatches,
+  computeRenameFileHash,
+  extractLocalFileText,
+  getCachedRenameClassification,
+  isInvalidArgumentError,
+  isVideoFile,
+  runWithSmartModelFallback,
+  setCachedRenameClassification,
+  tryLocalGuetClassify,
+  withTimeout,
+  type RenameContentPart,
+} from './fileRenameAiHelper.ts';
 
 export interface GuetAnalyzeInputFile {
   storageKey: string;
@@ -31,6 +41,7 @@ export interface GuetAnalyzeBatchResult {
 }
 
 interface RawGeminiGuetClassification {
+  index?: number;
   guetCategory?: string;
   confidence?: number;
   reason?: string;
@@ -41,9 +52,15 @@ interface RawGeminiGuetClassification {
   extractedMajor?: string | null;
 }
 
-const GUET_CLASSIFICATION_PROMPT = `You are an expert international Chinese university (GUET - Guilin University of Electronic Technology) admissions document classifier.
-Inspect the ACTUAL CONTENT of this file (do NOT trust ambiguous filenames like "scan1.pdf" or "IMG_001.jpg") and classify it into EXACTLY ONE of the following 14 categories:
+interface PendingGuetAiItem {
+  idx: number;
+  file: GuetAnalyzeInputFile;
+  hashKey: string;
+  parts: RenameContentPart[];
+  approxBytes: number;
+}
 
+const GUET_CATEGORIES_RULES = `Classify each document into EXACTLY ONE of the following 14 categories:
 1. "application_form" — University / GUET Application Form for International Students (入学申请书).
 2. "passport" — APPLICANT'S own Passport bio-data page (has passport number, MRZ lines, DOB, nationality). IMPORTANT: If this is Father's or Mother's passport/ID, or a domestic National ID card (NID), classify as "unmatched", NOT "passport".
 3. "photo" — Standalone student ID/passport portrait headshot photo (only a person's portrait photo, NOT a passport booklet scan).
@@ -59,311 +76,185 @@ Inspect the ACTUAL CONTENT of this file (do NOT trust ambiguous filenames like "
 13. "csca_report" — CSCA Score Report / CSCA Score Certificate / CSCA Statement (CSCA成绩单), e.g., issued by 国家留学基金管理委员会 / www.csca.cn.
 14. "unmatched" — Any document that does NOT clearly belong to categories 1-13 (such as Father/Mother NID or Passport, Birth Certificate, Bank Statement, Payment Receipt, CV/Resume, unrelated screenshot, etc.). NEVER force an unmatched document into categories 1-13.
 
-Also extract if clearly printed on this document:
+Also extract if clearly printed on that document:
 - extractedPassportNumber: uppercase applicant passport number (no spaces, e.g. "A078885964") ONLY if clearly visible for the applicant (especially on passport, application_form, or csca_report). Otherwise null.
 - extractedFullName: uppercase full name of the applicant (e.g. "KHALFAN ZAKI KARIM") if clearly printed on passport / application_form / csca_report. Otherwise null.
 - extractedMajor: uppercase intended major / program of study (e.g. "COMPUTER SCIENCE AND TECHNOLOGY") if printed on application_form or study_plan. Otherwise null.
 - documentLanguage: primary language printed on the document (e.g. "English", "Arabic", "French", "Bengali", "Chinese", "Bilingual Arabic/English", "Visual Photo").
-- isTranslation: true ONLY if the document explicitly says Translation / Certified Translation / Notarized Translation / 翻译件 / Translated from another language.
+- isTranslation: true ONLY if the document explicitly says Translation / Certified Translation / Notarized Translation / 翻译件 / Translated from another language.`;
 
-Return strict JSON matching the schema.`;
+const GUET_BATCH_PROMPT = `You are an expert international Chinese university (GUET - Guilin University of Electronic Technology) admissions document classifier.
+You will receive a numbered batch of files tagged with "=== FILE #0 ===", "=== FILE #1 ===", etc.
+Inspect the ACTUAL CONTENT of each file independently (do NOT trust ambiguous filenames like "scan1.pdf" or "IMG_001.jpg").
+${GUET_CATEGORIES_RULES}
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is missing in server configuration.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
+Return a strict JSON array with EXACTLY ONE object per input file, preserving each file's "index" number (0, 1, 2, ...).`;
 
-function isQuotaError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    msg.includes('429') ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    msg.toLowerCase().includes('quota exceeded')
-  );
-}
-
-async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-async function buildGuetContentParts(
-  file: GuetAnalyzeInputFile
-): Promise<Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>> {
-  const ext = path.extname(file.originalFileName).toLowerCase();
-  const isDocx =
-    file.mimeType ===
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-    ext === '.docx';
-  const isLegacyDoc = file.mimeType === 'application/msword' || ext === '.doc';
-  const isText = file.mimeType === 'text/plain' || ext === '.txt';
-
-  if (isDocx) {
-    try {
-      const parsed = await mammoth.extractRawText({ buffer: file.buffer });
-      if (parsed.value?.trim()) {
-        return [
-          {
-            text: `${GUET_CLASSIFICATION_PROMPT}\n\nOriginal file name (hint only, verify from content): "${file.originalFileName}"\n\n--- Document Text ---\n${parsed.value.slice(0, 22000)}`,
-          },
-        ];
-      }
-    } catch {
-      // Fallback below
-    }
-    const asciiText = file.buffer
-      .toString('utf8')
-      .replace(/[^\x20-\x7E\n\r\t]/g, ' ')
-      .slice(0, 16000);
-    return [
-      {
-        text: `${GUET_CLASSIFICATION_PROMPT}\n\nOriginal file name: "${file.originalFileName}"\n\n--- Document Raw Text ---\n${asciiText}`,
-      },
-    ];
-  }
-
-  if (isLegacyDoc) {
-    const asciiText = file.buffer
-      .toString('utf8')
-      .replace(/[^\x20-\x7E\n\r\t]/g, ' ')
-      .slice(0, 16000);
-    return [
-      {
-        text: `${GUET_CLASSIFICATION_PROMPT}\n\nOriginal file name: "${file.originalFileName}"\n\n--- Legacy DOC Raw Text ---\n${asciiText}`,
-      },
-    ];
-  }
-
-  if (isText) {
-    return [
-      {
-        text: `${GUET_CLASSIFICATION_PROMPT}\n\nOriginal file name: "${file.originalFileName}"\n\n--- Text Content ---\n${file.buffer.toString('utf8').slice(0, 18000)}`,
-      },
-    ];
-  }
-
-  let effectiveBuffer = file.buffer;
-  const isPdf = file.mimeType === 'application/pdf' || ext === '.pdf';
-  if (isPdf && file.buffer.byteLength > 0) {
-    try {
-      const pdfDoc = await PDFDocument.load(file.buffer, { ignoreEncryption: true });
-      const totalPages = pdfDoc.getPageCount();
-      if (totalPages > 5) {
-        const keepIndices = Array.from(new Set([0, 1, 2, 3, totalPages - 1])).filter(
-          (i) => i >= 0 && i < totalPages
-        );
-        const trimmed = await PDFDocument.create();
-        const copied = await trimmed.copyPages(pdfDoc, keepIndices);
-        copied.forEach((p) => trimmed.addPage(p));
-        effectiveBuffer = Buffer.from(await trimmed.save());
-      }
-    } catch {
-      // Keep original PDF if pdf-lib cannot parse/trim
-    }
-  }
-
-  const normalizedMime =
-    file.mimeType === 'image/jpg'
-      ? 'image/jpeg'
-      : file.mimeType && file.mimeType !== 'application/octet-stream'
-      ? file.mimeType
-      : ext === '.pdf'
-      ? 'application/pdf'
-      : ext === '.png'
-      ? 'image/png'
-      : ext === '.webp'
-      ? 'image/webp'
-      : 'image/jpeg';
-
-  return [
-    {
-      text: `${GUET_CLASSIFICATION_PROMPT}\n\nOriginal file name (secondary hint only; inspect the visual/document content carefully): "${file.originalFileName}"`,
-    },
-    {
-      inlineData: {
-        mimeType: normalizedMime,
-        data: effectiveBuffer.toString('base64'),
-      },
-    },
-  ];
-}
-
-function parseRawClassificationJson(rawText: string | undefined): RawGeminiGuetClassification {
-  if (!rawText) return {};
+function parseRawBatchJson(rawText: string | undefined): RawGeminiGuetClassification[] {
+  if (!rawText) return [];
   let cleaned = rawText
     .trim()
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/```$/i, '')
     .trim();
-  const firstBrace = cleaned.indexOf('{');
-  const lastBrace = cleaned.lastIndexOf('}');
-  if (firstBrace >= 0 && lastBrace > firstBrace) {
-    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+  const firstBracket = cleaned.indexOf('[');
+  const lastBracket = cleaned.lastIndexOf(']');
+  if (firstBracket >= 0 && lastBracket > firstBracket) {
+    cleaned = cleaned.slice(firstBracket, lastBracket + 1);
   }
   try {
-    const obj = JSON.parse(cleaned) as unknown;
-    return obj && typeof obj === 'object' && !Array.isArray(obj)
-      ? (obj as RawGeminiGuetClassification)
-      : {};
+    const parsed = JSON.parse(cleaned) as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (entry): entry is RawGeminiGuetClassification =>
+          Boolean(entry && typeof entry === 'object' && !Array.isArray(entry))
+      );
+    }
+    if (parsed && typeof parsed === 'object') {
+      return [parsed as RawGeminiGuetClassification];
+    }
+    return [];
   } catch {
-    return {};
+    return [];
   }
 }
 
-async function classifySingleGuetFileWithGemini(
-  file: GuetAnalyzeInputFile
-): Promise<RawGeminiGuetClassification> {
-  const ai = getGeminiClient();
-  const aiCfg = getRuntimeCrmConfig().aiEngine;
-  const modelCandidates = Array.from(
-    new Set(
-      [
-        aiCfg.primaryModel,
-        process.env.LLM_MODEL,
-        'gemini-4-hydrogen',
-        aiCfg.fallbackModel,
-        'gemini-3.5-flash-lite',
-      ].filter((m): m is string => Boolean(m && typeof m === 'string'))
-    )
-  );
+async function classifyGuetBatchWithGemini(
+  batch: PendingGuetAiItem[]
+): Promise<Map<number, RawGeminiGuetClassification>> {
+  const resultMap = new Map<number, RawGeminiGuetClassification>();
+  if (batch.length === 0) return resultMap;
 
-  const parts = await buildGuetContentParts(file);
-  const isPdf =
-    file.mimeType === 'application/pdf' ||
-    path.extname(file.originalFileName).toLowerCase() === '.pdf';
-  const timeoutMs = isPdf ? 38000 : 24000;
+  const parts: RenameContentPart[] = [
+    {
+      text: `${GUET_BATCH_PROMPT}\n\nTotal files in this batch: ${batch.length}. Return exactly ${batch.length} JSON items with index 0..${batch.length - 1}.`,
+    },
+  ];
 
-  let lastError: unknown;
-  let quotaHits = 0;
+  batch.forEach((item, localIdx) => {
+    parts.push({
+      text: `\n=== FILE #${localIdx} (fileName: "${item.file.originalFileName}") ===`,
+    });
+    parts.push(...item.parts);
+  });
 
-  for (const model of modelCandidates) {
-    const thinkingLevel = model.includes('flash-lite')
-      ? ThinkingLevel.MINIMAL
-      : ThinkingLevel.LOW;
-    try {
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model,
-          contents: [{ role: 'user', parts }],
-          config: {
-            thinkingConfig: { thinkingLevel },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                guetCategory: {
-                  type: Type.STRING,
-                  description:
-                    'One of the 13 GUET categories or "unmatched".',
-                },
-                confidence: {
-                  type: Type.NUMBER,
-                  description: 'Confidence score from 0.0 to 1.0.',
-                },
-                reason: {
-                  type: Type.STRING,
-                  description: 'Short explanation of what was observed in the document.',
-                },
-                documentLanguage: {
-                  type: Type.STRING,
-                  description: 'Primary language printed on the document.',
-                },
-                isTranslation: {
-                  type: Type.BOOLEAN,
-                  description: 'True if the document is a certified/notarized translation.',
-                },
-                extractedPassportNumber: {
-                  type: Type.STRING,
-                  nullable: true,
-                  description: 'Applicant passport number if visible.',
-                },
-                extractedFullName: {
-                  type: Type.STRING,
-                  nullable: true,
-                  description: 'Applicant uppercase full name if visible.',
-                },
-                extractedMajor: {
-                  type: Type.STRING,
-                  nullable: true,
-                  description: 'Target major/program name if printed.',
-                },
-              },
-              required: ['guetCategory', 'confidence', 'reason', 'documentLanguage', 'isTranslation'],
-            },
-          },
-        }),
-        timeoutMs,
-        `Gemini(${model})`
-      );
-      return parseRawClassificationJson(response.text);
-    } catch (err) {
-      lastError = err;
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('GEMINI_API_KEY')) throw err;
-      if (isQuotaError(err)) {
-        quotaHits += 1;
-        continue;
-      }
-      if (
-        msg.includes('timed out') ||
-        msg.includes('"code":400') ||
-        msg.includes('"code":404') ||
-        msg.includes('INVALID_ARGUMENT') ||
-        msg.includes('NOT_FOUND')
-      ) {
-        continue;
-      }
-      await new Promise((r) => setTimeout(r, 250));
-      try {
-        const retryResp = await withTimeout(
+  const timeoutMs = Math.min(75000, 26000 + batch.length * 10000);
+
+  try {
+    const rawList = await runWithSmartModelFallback(
+      async (model, thinkingLevel, ai) => {
+        const response = await withTimeout(
           ai.models.generateContent({
             model,
             contents: [{ role: 'user', parts }],
             config: {
               thinkingConfig: { thinkingLevel },
               responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    index: {
+                      type: Type.INTEGER,
+                      description: '0-based FILE # index from the prompt.',
+                    },
+                    guetCategory: {
+                      type: Type.STRING,
+                      description: 'One of the 13 GUET categories or "unmatched".',
+                    },
+                    confidence: {
+                      type: Type.NUMBER,
+                      description: 'Confidence score from 0.0 to 1.0.',
+                    },
+                    reason: {
+                      type: Type.STRING,
+                      description: 'Short explanation of what was observed in the document.',
+                    },
+                    documentLanguage: {
+                      type: Type.STRING,
+                      description: 'Primary language printed on the document.',
+                    },
+                    isTranslation: {
+                      type: Type.BOOLEAN,
+                      description:
+                        'True if the document is a certified/notarized translation.',
+                    },
+                    extractedPassportNumber: {
+                      type: Type.STRING,
+                      nullable: true,
+                      description: 'Applicant passport number if visible.',
+                    },
+                    extractedFullName: {
+                      type: Type.STRING,
+                      nullable: true,
+                      description: 'Applicant uppercase full name if visible.',
+                    },
+                    extractedMajor: {
+                      type: Type.STRING,
+                      nullable: true,
+                      description: 'Target major/program name if printed.',
+                    },
+                  },
+                  required: [
+                    'index',
+                    'guetCategory',
+                    'confidence',
+                    'reason',
+                    'documentLanguage',
+                    'isTranslation',
+                  ],
+                },
+              },
             },
           }),
-          Math.min(timeoutMs, 16000),
-          `Gemini(${model}-retry)`
+          timeoutMs,
+          `Gemini(${model}-guet-batch-${batch.length})`
         );
-        return parseRawClassificationJson(retryResp.text);
-      } catch (retryErr) {
-        lastError = retryErr;
-        if (isQuotaError(retryErr)) quotaHits += 1;
-        continue;
+        return parseRawBatchJson(response.text);
+      },
+      'Failed to analyze GUET documents with Gemini.'
+    );
+
+    rawList.forEach((entry, arrayPos) => {
+      const idx =
+        typeof entry.index === 'number' &&
+        Number.isInteger(entry.index) &&
+        entry.index >= 0 &&
+        entry.index < batch.length
+          ? entry.index
+          : rawList.length === batch.length
+          ? arrayPos
+          : -1;
+      if (idx >= 0 && !resultMap.has(batch[idx].idx)) {
+        resultMap.set(batch[idx].idx, entry);
+      }
+    });
+
+    // Self-heal only missing items (if model omitted an index in a multi-file batch)
+    if (batch.length > 1 && resultMap.size < batch.length) {
+      const missing = batch.filter((item) => !resultMap.has(item.idx));
+      for (const m of missing) {
+        const single = await classifyGuetBatchWithGemini([m]);
+        const found = single.get(m.idx);
+        if (found) resultMap.set(m.idx, found);
       }
     }
-  }
 
-  if (quotaHits > 0 && isQuotaError(lastError)) {
-    throw new Error(
-      'Daily AI scan quota reached on this API key. Please wait for quota reset or select a billed Gemini key.'
-    );
+    return resultMap;
+  } catch (err) {
+    // If one corrupt file caused INVALID_ARGUMENT inside a multi-file batch, split and isolate
+    if (batch.length > 1 && isInvalidArgumentError(err)) {
+      const mid = Math.ceil(batch.length / 2);
+      const left = await classifyGuetBatchWithGemini(batch.slice(0, mid));
+      const right = await classifyGuetBatchWithGemini(batch.slice(mid));
+      for (const [k, v] of left.entries()) resultMap.set(k, v);
+      for (const [k, v] of right.entries()) resultMap.set(k, v);
+      return resultMap;
+    }
+    throw err;
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(`Failed to analyze "${file.originalFileName}" with Gemini.`);
 }
 
 function normalizeGuetCategory(raw: string | undefined): GuetSlotAssignment {
@@ -443,47 +334,147 @@ export async function analyzeFilesForGuetRename(
     };
   }
 
-  const concurrency = Math.min(
-    6,
-    Math.max(1, Number(getRuntimeCrmConfig().aiEngine.maxConcurrency) || 4)
-  );
   const results: GuetScannedFileItem[] = new Array(files.length);
-  let nextIdx = 0;
+  const pendingForAi: PendingGuetAiItem[] = [];
 
-  const worker = async () => {
-    while (true) {
-      const idx = nextIdx++;
-      if (idx >= files.length) break;
-      const f = files[idx];
-      const raw = await classifySingleGuetFileWithGemini(f);
-      const guetCategory = normalizeGuetCategory(raw.guetCategory);
-      const confidenceRaw = Number(raw.confidence);
-      const confidence = Number.isFinite(confidenceRaw)
-        ? Math.min(1, Math.max(0, confidenceRaw))
-        : 0.75;
-
-      results[idx] = {
-        id: crypto.randomUUID(),
-        storageKey: f.storageKey,
-        originalFileName: f.originalFileName,
-        mimeType: f.mimeType,
-        fileSizeBytes: f.buffer.byteLength,
-        previewUrl: f.previewUrl,
-        guetCategory,
-        confidence,
-        reason: (raw.reason || '').trim() || 'Identified from document content',
-        documentLanguage: (raw.documentLanguage || '').trim() || 'Unknown',
-        isTranslation: Boolean(raw.isTranslation),
-        extractedPassportNumber: cleanPassportCandidate(raw.extractedPassportNumber),
-        extractedFullName: raw.extractedFullName?.trim().toUpperCase() || null,
-        extractedMajor: raw.extractedMajor?.trim().toUpperCase() || null,
-      };
-    }
-  };
-
+  // Phase 1: Check persistent SHA-256 cache & conservative local rule pre-classifier
   await Promise.all(
-    Array.from({ length: Math.min(concurrency, files.length) }, () => worker())
+    files.map(async (f, idx) => {
+      if (isVideoFile(f)) {
+        results[idx] = {
+          id: crypto.randomUUID(),
+          storageKey: f.storageKey,
+          originalFileName: f.originalFileName,
+          mimeType: f.mimeType,
+          fileSizeBytes: f.buffer.byteLength,
+          previewUrl: f.previewUrl,
+          guetCategory: 'unmatched',
+          confidence: 0.99,
+          reason: 'Video file is not part of the 13 GUET document slots.',
+          documentLanguage: 'Video',
+          isTranslation: false,
+          extractedPassportNumber: null,
+          extractedFullName: null,
+          extractedMajor: null,
+        };
+        return;
+      }
+
+      const hashKey = computeRenameFileHash('guet_v1', f.buffer, f.originalFileName);
+      const cached = await getCachedRenameClassification(hashKey);
+      if (cached) {
+        results[idx] = {
+          id: crypto.randomUUID(),
+          storageKey: f.storageKey,
+          originalFileName: f.originalFileName,
+          mimeType: f.mimeType,
+          fileSizeBytes: f.buffer.byteLength,
+          previewUrl: f.previewUrl,
+          guetCategory: normalizeGuetCategory(cached.category),
+          confidence: cached.confidence,
+          reason: cached.reason,
+          documentLanguage: cached.documentLanguage,
+          isTranslation: cached.isTranslation,
+          extractedPassportNumber: cleanPassportCandidate(cached.extractedPassportNumber),
+          extractedFullName: cached.extractedFullName?.trim().toUpperCase() || null,
+          extractedMajor: cached.extractedMajor?.trim().toUpperCase() || null,
+        };
+        return;
+      }
+
+      const extractedText = await extractLocalFileText(f);
+      const localMatch = tryLocalGuetClassify(f, extractedText);
+      if (localMatch && !localMatch.needsAiMetadata) {
+        const cleanPass = cleanPassportCandidate(localMatch.extractedPassportNumber);
+        results[idx] = {
+          id: crypto.randomUUID(),
+          storageKey: f.storageKey,
+          originalFileName: f.originalFileName,
+          mimeType: f.mimeType,
+          fileSizeBytes: f.buffer.byteLength,
+          previewUrl: f.previewUrl,
+          guetCategory: localMatch.category,
+          confidence: localMatch.confidence,
+          reason: localMatch.reason,
+          documentLanguage: localMatch.documentLanguage,
+          isTranslation: localMatch.isTranslation,
+          extractedPassportNumber: cleanPass,
+          extractedFullName: localMatch.extractedFullName?.trim().toUpperCase() || null,
+          extractedMajor: localMatch.extractedMajor?.trim().toUpperCase() || null,
+        };
+        await setCachedRenameClassification(hashKey, {
+          category: localMatch.category,
+          confidence: localMatch.confidence,
+          reason: localMatch.reason,
+          documentLanguage: localMatch.documentLanguage,
+          isTranslation: localMatch.isTranslation,
+          extractedPassportNumber: cleanPass,
+          extractedFullName: localMatch.extractedFullName?.trim().toUpperCase() || null,
+          extractedMajor: localMatch.extractedMajor?.trim().toUpperCase() || null,
+        });
+        return;
+      }
+
+      const optimized = await buildOptimizedFileContentParts(f, extractedText);
+      pendingForAi.push({
+        idx,
+        file: f,
+        hashKey,
+        parts: optimized.parts,
+        approxBytes: optimized.approxBytes,
+      });
+    })
   );
+
+  // Phase 2: Send remaining ambiguous/image files in compact Gemini batches
+  if (pendingForAi.length > 0) {
+    const batches = chunkFilesIntoBatches(pendingForAi, 6, 10 * 1024 * 1024);
+    for (const batch of batches) {
+      const batchMap = await classifyGuetBatchWithGemini(batch);
+      for (const item of batch) {
+        const raw = batchMap.get(item.idx) || {};
+        const guetCategory = normalizeGuetCategory(raw.guetCategory);
+        const confidenceRaw = Number(raw.confidence);
+        const confidence = Number.isFinite(confidenceRaw)
+          ? Math.min(1, Math.max(0, confidenceRaw))
+          : 0.75;
+        const reason = (raw.reason || '').trim() || 'Identified from document content';
+        const documentLanguage = (raw.documentLanguage || '').trim() || 'Unknown';
+        const isTranslation = Boolean(raw.isTranslation);
+        const extractedPassportNumber = cleanPassportCandidate(raw.extractedPassportNumber);
+        const extractedFullName = raw.extractedFullName?.trim().toUpperCase() || null;
+        const extractedMajor = raw.extractedMajor?.trim().toUpperCase() || null;
+
+        results[item.idx] = {
+          id: crypto.randomUUID(),
+          storageKey: item.file.storageKey,
+          originalFileName: item.file.originalFileName,
+          mimeType: item.file.mimeType,
+          fileSizeBytes: item.file.buffer.byteLength,
+          previewUrl: item.file.previewUrl,
+          guetCategory,
+          confidence,
+          reason,
+          documentLanguage,
+          isTranslation,
+          extractedPassportNumber,
+          extractedFullName,
+          extractedMajor,
+        };
+
+        await setCachedRenameClassification(item.hashKey, {
+          category: guetCategory,
+          confidence,
+          reason,
+          documentLanguage,
+          isTranslation,
+          extractedPassportNumber,
+          extractedFullName,
+          extractedMajor,
+        });
+      }
+    }
+  }
 
   const disambiguated = disambiguateOriginalVsTranslationPairs(results);
 

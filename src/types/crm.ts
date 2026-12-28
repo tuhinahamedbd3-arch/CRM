@@ -484,6 +484,7 @@ export interface PortfolioExtendedProfile {
   religion: string;
   maritalStatus: string;
   country: string;
+  nativeLanguage?: string;
   currentOccupation: string;
   drugHistory?: string;
   physicalStatus?: string;
@@ -525,6 +526,7 @@ export interface StudentPortfolioDetail {
   maritalStatus: string;
   nationality: string;
   country: string;
+  nativeLanguage?: string;
   currentOccupation: string;
   drugHistory?: string;
   physicalStatus?: string;
@@ -691,6 +693,10 @@ export const OFFLINE_FORM_FIELD_OPTIONS: Array<{
   { key: 'addressZip', label: 'Zip / Postal Code', group: 'Contact' },
   { key: 'email', label: 'Email', group: 'Contact' },
   { key: 'phone', label: 'Phone Number', group: 'Contact' },
+  { key: 'phoneAndEmail', label: 'Phone Number & Email (combined)', group: 'Contact' },
+  { key: 'addressAndPhone', label: 'Address & Phone Number (combined)', group: 'Contact' },
+  { key: 'addressAmpSeparator', label: 'Address & Phone Separator (&)', group: 'Contact' },
+  { key: 'phoneCountryCode', label: 'Phone Country Code (e.g. +86, +880)', group: 'Contact' },
   { key: 'passportNumber', label: 'Passport Number', group: 'Passport' },
   { key: 'passportIssueDate', label: 'Passport Issue Date', group: 'Passport' },
   { key: 'passportIssueYear', label: 'Passport Issue - Year (YYYY)', group: 'Passport' },
@@ -718,14 +724,37 @@ export const OFFLINE_FORM_FIELD_OPTIONS: Array<{
   { key: 'seniorHighEndMonth', label: 'Senior High End - Month (MM)', group: 'Education' },
   { key: 'seniorHighMajor', label: 'Senior High Major', group: 'Education' },
   { key: 'seniorHighStatus', label: 'Senior High Education Status', group: 'Education' },
+  { key: 'seniorHighCountry', label: 'Senior High School Country', group: 'Education' },
   { key: 'seniorHighDiploma', label: 'Latest Diploma Received', group: 'Education' },
+  { key: 'finalDegreeDate', label: 'Final Degree Graduation Date (YYYY-MM-DD)', group: 'Education' },
   { key: 'englishCheckText', label: 'English Proficiency Checkbox (TOEFL / IELTS / Other / None)', group: 'Education' },
   { key: 'englishScore', label: 'English Proficiency Score', group: 'Education' },
+  { key: 'englishLevel', label: 'English Proficiency Level / Summary', group: 'Education' },
   { key: 'juniorHighSchool', label: 'Junior High School Name', group: 'Education' },
   { key: 'juniorHighDuration', label: 'Junior High Study Duration', group: 'Education' },
   { key: 'juniorHighMajor', label: 'Junior High Major', group: 'Education' },
   { key: 'juniorHighStatus', label: 'Junior High Education Status', group: 'Education' },
+  { key: 'juniorHighCountry', label: 'Junior High School Country', group: 'Education' },
+  { key: 'eduAsc1Duration', label: 'Education Row 1 (Ascending) - From/To Duration', group: 'Education' },
+  { key: 'eduAsc1Institution', label: 'Education Row 1 (Ascending) - Institution', group: 'Education' },
+  { key: 'eduAsc1Diploma', label: 'Education Row 1 (Ascending) - Diploma/Grade', group: 'Education' },
+  { key: 'eduAsc2Duration', label: 'Education Row 2 (Ascending) - From/To Duration', group: 'Education' },
+  { key: 'eduAsc2Institution', label: 'Education Row 2 (Ascending) - Institution', group: 'Education' },
+  { key: 'eduAsc2Diploma', label: 'Education Row 2 (Ascending) - Diploma/Grade', group: 'Education' },
+  { key: 'eduAsc3Duration', label: 'Education Row 3 (Ascending) - From/To Duration', group: 'Education' },
+  { key: 'eduAsc3Institution', label: 'Education Row 3 (Ascending) - Institution', group: 'Education' },
+  { key: 'eduAsc3Diploma', label: 'Education Row 3 (Ascending) - Diploma/Grade', group: 'Education' },
   { key: 'educationAchievement', label: 'Academic Achievements / Awards', group: 'Education' },
+  { key: 'resume1Duration', label: 'Resume Timeline 1 - Time of Learning / Working', group: 'Resume / Timeline' },
+  { key: 'resume1Institution', label: 'Resume Timeline 1 - School / Company Name', group: 'Resume / Timeline' },
+  { key: 'resume2Duration', label: 'Resume Timeline 2 - Time of Learning / Working', group: 'Resume / Timeline' },
+  { key: 'resume2Institution', label: 'Resume Timeline 2 - School / Company Name', group: 'Resume / Timeline' },
+  { key: 'resume3Duration', label: 'Resume Timeline 3 - Time of Learning / Working', group: 'Resume / Timeline' },
+  { key: 'resume3Institution', label: 'Resume Timeline 3 - School / Company Name', group: 'Resume / Timeline' },
+  { key: 'resume4Duration', label: 'Resume Timeline 4 - Time of Learning / Working', group: 'Resume / Timeline' },
+  { key: 'resume4Institution', label: 'Resume Timeline 4 - School / Company Name', group: 'Resume / Timeline' },
+  { key: 'resume5Duration', label: 'Resume Timeline 5 - Time of Learning / Working', group: 'Resume / Timeline' },
+  { key: 'resume5Institution', label: 'Resume Timeline 5 - School / Company Name', group: 'Resume / Timeline' },
   { key: 'workExp1Duration', label: 'Work Experience 1 - Duration', group: 'Work Experience' },
   { key: 'workExp1Company', label: 'Work Experience 1 - Company/Institution', group: 'Work Experience' },
   { key: 'workExp1Work', label: 'Work Experience 1 - Work Engaged', group: 'Work Experience' },
@@ -769,6 +798,7 @@ export const OFFLINE_FORM_FIELD_OPTIONS: Array<{
   { key: 'fatherPhone', label: "Father's Contact Phone", group: 'Family' },
   { key: 'fatherEmail', label: "Father's Email / WeChat", group: 'Family' },
   { key: 'fatherContactCombined', label: "Father's Tel & Email Combined", group: 'Family' },
+  { key: 'fatherAddressPhone', label: "Father's Address & Phone Combined", group: 'Family' },
   { key: 'fatherAddress', label: "Father's Address", group: 'Family' },
   { key: 'motherRelation', label: 'Mother Relation (MOTHER)', group: 'Family' },
   { key: 'motherName', label: "Mother's Name", group: 'Family' },
@@ -781,6 +811,7 @@ export const OFFLINE_FORM_FIELD_OPTIONS: Array<{
   { key: 'motherPhone', label: "Mother's Contact Phone", group: 'Family' },
   { key: 'motherEmail', label: "Mother's Email / WeChat", group: 'Family' },
   { key: 'motherContactCombined', label: "Mother's Tel & Email Combined", group: 'Family' },
+  { key: 'motherAddressPhone', label: "Mother's Address & Phone Combined", group: 'Family' },
   { key: 'motherAddress', label: "Mother's Address", group: 'Family' },
   { key: 'spouseName', label: "Spouse's Name", group: 'Family' },
   { key: 'spouseAge', label: "Spouse's Age", group: 'Family' },
@@ -836,6 +867,41 @@ export interface OfflineFormSlot {
   formatHint?: string;
   confidence?: number;
   highlightSource?: 'user' | 'word_highlight' | 'ai_detected';
+  parserVersion?: number;
+}
+
+export interface DeepAnalyzedSlotItem {
+  slot: OfflineFormSlot;
+  include: boolean;
+  banglishHeader: string;
+  banglishNote: string;
+  formatLabel: string;
+  isProtectedIdentity: boolean;
+  highlightBadge: 'yellow_highlight' | 'sample_replace' | 'photo' | 'blank' | 'ai_detected';
+}
+
+export interface SuggestedUniversityRuleDraft {
+  id: string;
+  title: string;
+  summary: string;
+  customPromptRule?: string;
+  reasonBanglish: string;
+  selected: boolean;
+}
+
+export interface OfflineFormDeepAnalysisResult {
+  formId: number;
+  formTitle: string;
+  universityName: string;
+  fileFormat: string;
+  analysisMode: 'ai' | 'local_fallback';
+  aiNotice?: string;
+  summaryBanglish: string;
+  totalHighlightedCount: number;
+  items: DeepAnalyzedSlotItem[];
+  matchedGlobalRuleIds: string[];
+  suggestedRules: SuggestedUniversityRuleDraft[];
+  existingUniversityRulesCount: number;
 }
 
 export interface DocxCellPreview {
@@ -880,39 +946,45 @@ export interface OfflineFormTemplate {
 export const PERMANENT_OFFLINE_AUTOFILL_RULES = [
   {
     id: 'split_dates',
-    title: 'Split Date Parts (Year / Month / Day)',
+    title: 'Date alada bosano o shudhu number-e underline (Year / Month / Day)',
     summary:
-      'Parses Date of Birth, Valid Until / Passport Expiry, and Study Duration into separate Year, Month, and Day slots.',
+      'Date of Birth, Passport Expiry, ar Study Duration Year/Month/Day alada ghor-e bosbe. 2007年/Y 01月/M 30日/D erokom date-e shudhu number (2007, 01, 30) er niche underline hobe — 年/Y, 月/M, 日/D word-er niche underline hobena.',
   },
   {
     id: 'father_emergency',
-    title: 'Father for Emergency & Sponsor',
+    title: 'Emergency Contact & Sponsor = Baba (Father)',
     summary:
-      'Maps Emergency Contact & Sponsor details from Father (Name, FATHER, Tel, Email/WeChat) and keeps MALISHAEDU only for Referees.',
+      'Emergency Contact ar Sponsor-er jaigay student-er Babar nam, FATHER, phone, email/WeChat bosbe. MALISHAEDU sudhu Referee box-ei thakbe.',
   },
   {
     id: 'degree_mailing_lang',
-    title: 'Degree, Mailing Address & Language',
+    title: 'Degree, Mailing Address o Native Language',
     summary:
-      'Populates Highest Academic Degree (HIGH SCHOOL), Mailing Address (falls back to Permanent Address), and Native Language; skips Sect/Footers.',
+      'Highest Degree (HIGH SCHOOL), Mailing Address (na thakle Permanent Address), ar Native Language bosabe; Sect ba Footer skip korbe.',
   },
   {
     id: 'photo_in_front',
-    title: 'White-Bg Photo & In-Front Placement',
+    title: 'White-Background Photo o Box-e Clean Bosano',
     summary:
-      'Removes any non-white portrait background to pure white and fits the student photo cleanly inside the photo box (In Front of Text) without shifting borders.',
+      'Student-er chobir background sada kore photo box-er vitore clean vabe (In Front of Text) bosabe, border norbe na.',
   },
   {
     id: 'untouched_checkboxes',
-    title: 'Checkboxes Left Untouched',
+    title: 'Checkbox nijer iccha moto chere dewa',
     summary:
-      'Keeps all form checkboxes (☐) untouched for manual checking unless explicitly instructed in a form prompt.',
+      'Kono form-e alada rule na thakle sadharon checkbox (☐) gula manually tick korar jonno khali rakhbe.',
   },
   {
     id: 'exact_styling',
-    title: 'Centered Blanks & Original Word Styling',
+    title: 'Sob form-e eki Font Size (10.5pt), Center Alignment o Recommender Rule',
     summary:
-      'Centers values on underlined blanks & table cells while preserving existing font families, sizes, borders, and layout.',
+      'Table-er vitore filled sob text ek e size (10.5pt) thakbe—kono line choto (8.5pt) ba boro hobena. Underline blank center-e bosbe, ar Recommender table-e prothom row-e MALISHAEDU thakle nicher row sobsomoy khali thakbe.',
+  },
+  {
+    id: 'identity_safety_lock',
+    title: 'Student Passport Name o Number Safety Lock',
+    summary:
+      'Commitment/Declaration form-e AI ba browser autofill kokhono student-er Full Name, Passport Number, DOB ba Nationality overwrite korte parbe na.',
   },
 ] as const;
 
@@ -924,6 +996,203 @@ export interface OfflineRuleConfigItem {
   customPromptRule?: string;
   isBuiltIn?: boolean;
 }
+
+export interface UniversityOfflineRuleItem {
+  id: string;
+  universityName: string;
+  title: string;
+  summary: string;
+  enabled: boolean;
+  customPromptRule?: string;
+  isBuiltIn?: boolean;
+  promotedGlobalRuleId?: string;
+}
+
+export const DEFAULT_UNIVERSITY_OFFLINE_RULES: UniversityOfflineRuleItem[] = [
+  // Beihang University
+  {
+    id: 'bh_checkbox_10pt',
+    universityName: 'BEIHANG UNIVERSITY',
+    title: 'Checkbox size sobsomoy 10pt',
+    summary: 'Scholarship form-e Gender, Marital Status ebong English Proficiency checkbox gular font size sobsomoy 10pt hobe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  {
+    id: 'bh_school_applied',
+    universityName: 'BEIHANG UNIVERSITY',
+    title: 'School Applied for = BEIHANG UNIVERSITY',
+    summary: 'School Applied for box-e sobsomoy center-e "BEIHANG UNIVERSITY" bosbe (letter stretch hobe na).',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  {
+    id: 'bh_major_duration',
+    universityName: 'BEIHANG UNIVERSITY',
+    title: 'Major o Study Duration bosano',
+    summary: 'Major Applied for-e student-er subject ar Study Duration-e start/end Year o Month bosbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  {
+    id: 'bh_gpa_awards_blank',
+    universityName: 'BEIHANG UNIVERSITY',
+    title: 'GPA o Awards in High School blank thakbe',
+    summary: 'Scholarship form-e GPA in High School ar Awards in High School ghor 2ta sobsomoy khali thakbe; school-er nam okhane jabe na.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  {
+    id: 'bh_integrity_name_pp',
+    universityName: 'BEIHANG UNIVERSITY',
+    title: 'Integrity Letter: Student-er asol Passport Name o Number',
+    summary: 'Integrity Commitment Letter-e "承诺人姓名" line-e student-er exact passport name ar "身份证件类型及号码"-e passport number bosbe; yellow/gray highlight muche jabe. "I solemnly understand" line touched hobe na.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // JUFE
+  {
+    id: 'jufe_header_keep',
+    universityName: 'JIANGXI UNIVERSITY OF FINANCE AND ECONOMICS(JUFE)',
+    title: 'Header printed text thakbe (onno form-e clash korbe na)',
+    summary: 'JUFE form-er uporer University/Program header text change hobe na. Ei rule sudhu JUFE form-ei kaj korbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  {
+    id: 'jufe_basic_edu_fields',
+    universityName: 'JIANGXI UNIVERSITY OF FINANCE AND ECONOMICS(JUFE)',
+    title: 'Basic Info, Address/Phone o 2ta School line',
+    summary: 'Full Name, Nationality, Passport, DOB, Place of Birth, Gender, Major, Native Language, Email, Address & Phone, Senior High/Junior High row 1-2 ebong Signature Date exact cell-e bosbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // Youjiang
+  {
+    id: 'yj_perm_address',
+    universityName: 'YOUJIANG MEDICAL UNIVERSITY FOR NATIONALITIES',
+    title: 'Permanent / JW202 Address = Student-er info',
+    summary: 'Permanent address/Address for receiving JW202 block-e ekhon student-er nijer City, Province, Country, Postal Code, Address, Phone ar Email bosbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  {
+    id: 'yj_current_same_yes',
+    universityName: 'YOUJIANG MEDICAL UNIVERSITY FOR NATIONALITIES',
+    title: 'Current Address same = Sob somoy YES tick',
+    summary: '"Does your Current Address correspond with permanent mailing address?" line-e sobsomoy YES tick hobe ebong "If inconsistent" ghor khali thakbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // Sichuan University of Arts and Science
+  {
+    id: 'sas_edu_4_lines',
+    universityName: 'SICHUAN UNIVERSITY OF ARTS AND SCIENCE',
+    title: 'Item 11 Education Background: 4ta alada underline line',
+    summary: 'School name, Years attended (start to end), Field of study, ar Certificate obtained (SENIOR HIGH / JUNIOR HIGH) prottekta nijer niche underline diye alada kore 2ta school bosbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  {
+    id: 'sas_mail_guarantor',
+    universityName: 'SICHUAN UNIVERSITY OF ARTS AND SCIENCE',
+    title: 'Item 9 Mailing+Phone ebong Item 15 header safe',
+    summary: 'Item 9-e mailing address + phone ek sathe bosbe, ar Item 15 guarantor header text kono data diye overwrite hobe na.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // HZNU
+  {
+    id: 'hznu_guarantor_name',
+    universityName: 'HANGZHOU NORMAL UNIVERSITY',
+    title: 'Guarantor Surname-e Babar pura nam, Given blank',
+    summary: 'HZNU Statement-e Guarantor Surname ghor-e Babar full name bosbe, Given name blank thakbe, ar passport ghor-e Babar ID/Passport number bosbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // Guangdong Technology College
+  {
+    id: 'gdtc_fields_guard',
+    universityName: 'GUANGDONG TECHNOLOGY COLLEGE',
+    title: 'Guarantor in China-e Referee nam jabe na',
+    summary: 'Native Language, Marital Status, Highest Education, Occupation thik moto bosbe ebong Guarantor in China section-e MALISHAEDU referee data overwrite hobe na.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // Tongren University
+  {
+    id: 'tongren_guardian_sponsor',
+    universityName: 'TONGREN UNIVERSITY',
+    title: 'Guardian o Sponsor Letter = Baba, Date = Ajker tarikh',
+    summary: 'Sponsor date-e ajker tarikh bosbe. Guardian Letter-e "My name is" o passport ghor-e Babar nam/passport bosbe, ar Student ghor-e student-er nam/passport.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // GUET
+  {
+    id: 'guet_yellow_only',
+    universityName: 'GUILIN UNIVERSITY OF ELECTRONIC TECHNOLOGY(GUET)',
+    title: 'Sudhu Yellow highlight ar Photo box fill hobe',
+    summary: 'GUET form-e red warning text, email note, unhighlighted checkbox ba empty table touch kora hobe na — sudhu yellow-highlighted field ar photo box fill hobe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // NCWU
+  {
+    id: 'ncwu_dob_religion',
+    universityName: 'NORTH CHINA UNIVERSITY OF WATER RESOURCES AND ELECTRIC POWER',
+    title: 'DOB, Religion o Country Code fix',
+    summary: 'Date of Birth-e Place of Birth jabe na, Religion o Nationality duplicate hobe na, ebong phone country code alada ghor-e thik moto bosbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // HDU
+  {
+    id: 'hdu_today_date',
+    universityName: 'HANGZHOU DIANZI UNIVERSITY (HDU)',
+    title: 'Application Date = Ajker tarikh',
+    summary: 'HDU application form-e Date slot missing thakle auto detect kore ajker tarikh bosabe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // Shandong University of Technology
+  {
+    id: 'sdut_resume_photo',
+    universityName: 'SHANDONG UNIVERSITY OF TECHNOLOGY',
+    title: 'Resume timeline ar Photo box fix',
+    summary: 'Resume-e school/company timeline thik moto bosbe ebong student photo box thik position-e set hobe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // LNPU
+  {
+    id: 'lnpu_guardian_student',
+    universityName: 'LIAONING PETROCHEMICAL UNIVERSITY',
+    title: 'Parent section = Baba, Student section = Student',
+    summary: 'Guardian letter-e parent info = Baba, student info = Student, study period start/end date alada ghor-e ar date = ajker tarikh bosbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  // Xingtai University
+  {
+    id: 'xingtai_checked_program_only',
+    universityName: 'XINGTAI UNIVERSITY',
+    title: 'Shudhu tick kora program-ei Major o Duration bosbe',
+    summary:
+      'Student Category-te je program-e tick (☑) dewa ache (jemon Bachelor’s Degree) shudhu shekhanei Major o Study Duration bosbe; baki Non-degree / Pre-undergraduate row khali thakbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+  {
+    id: 'xingtai_education_columns',
+    universityName: 'XINGTAI UNIVERSITY',
+    title: 'Education table: Dates TO | School Name | Certificate',
+    summary:
+      'Dates of Attendance-e Start TO End (jemon 2018-10-01 TO 2022-06-30), School Name-e school-er nam, ar Certificate-e JUNIOR HIGH / SENIOR HIGH bosbe.',
+    enabled: true,
+    isBuiltIn: true,
+  },
+];
 
 export type HeroAnimationTheme = 'neon_globe' | 'flag_balls' | 'blood_drop' | 'china_admission';
 
@@ -950,6 +1219,9 @@ export interface CrmControlConfig {
   agencyName: string;
   agencySubtitle: string;
   heroTheme: HeroAnimationTheme;
+  heroBloodDripEnabled: boolean;
+  heroClickRippleEnabled: boolean;
+  heroHighlightScrollEnabled: boolean;
   scanAnimationMode: ScanAnimationMode;
   heroFlagCountries: string[];
   referee: RefereeProfile;
@@ -970,12 +1242,19 @@ export interface CrmControlConfig {
     defaultNonCriminalValidityMonths: number;
   };
   offlineFormRules: OfflineRuleConfigItem[];
+  universityOfflineRules: UniversityOfflineRuleItem[];
+  excludedGlobalRulesByUniversity: Record<string, string[]>;
+  enableOfflineSignaturePad: boolean;
+  offlineFormRatings: Record<string, number>;
 }
 
 export const DEFAULT_CRM_CONTROL_CONFIG: CrmControlConfig = {
   agencyName: 'Student Application CRM',
   agencySubtitle: 'Admissions Intelligence',
   heroTheme: 'neon_globe',
+  heroBloodDripEnabled: false,
+  heroClickRippleEnabled: true,
+  heroHighlightScrollEnabled: true,
   scanAnimationMode: 'agent_pipeline',
   heroFlagCountries: [...DEFAULT_HERO_FLAG_COUNTRIES],
   referee: { ...DEFAULT_REFEREE_PROFILE },
@@ -1002,6 +1281,10 @@ export const DEFAULT_CRM_CONTROL_CONFIG: CrmControlConfig = {
     enabled: true,
     isBuiltIn: true,
   })),
+  universityOfflineRules: DEFAULT_UNIVERSITY_OFFLINE_RULES.map((r) => ({ ...r })),
+  excludedGlobalRulesByUniversity: {},
+  enableOfflineSignaturePad: false,
+  offlineFormRatings: {},
 };
 
 export interface ControlPanelStaffUser {
@@ -1024,7 +1307,7 @@ export interface ControlPanelSummary {
     auditLogs: number;
     universitiesWithCredentials: number;
   };
-  runtime: {
+    runtime: {
     dbConnected: boolean;
     encryptionReady: boolean;
     geminiConfigured: boolean;
@@ -1033,6 +1316,40 @@ export interface ControlPanelSummary {
     activeModel: string;
   };
 }
+
+export type PortfolioTimeframe = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export interface PastedWorkReport {
+  id: string;
+  date: string; // YYYY-MM-DD
+  rawText: string;
+  onlineApply: number;
+  submitted: number;
+  offlineForm: number;
+  resubmitted: number;
+  totalFile: number;
+  createdByEmail?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PortfolioWorkPayload {
+  period: PortfolioTimeframe;
+  selectedDate: string;
+  rangeStart: string;
+  rangeEnd: string;
+  rangeLabel: string;
+  counts: {
+    onlineApply: number;
+    submitted: number;
+    offlineForm: number;
+    resubmitted: number;
+    totalFile: number;
+    reportCount: number;
+  };
+  reports: PastedWorkReport[];
+}
+
 
 
 

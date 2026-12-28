@@ -6,6 +6,7 @@ import {
   DEFAULT_REFEREE_PROFILE,
   type CrmControlConfig,
   type OfflineRuleConfigItem,
+  type UniversityOfflineRuleItem,
 } from '../types/crm.ts';
 
 const GLOBAL_CONFIG_KEY = 'global_config';
@@ -17,12 +18,19 @@ function cloneDefaultConfig(): CrmControlConfig {
     agencyName: DEFAULT_CRM_CONTROL_CONFIG.agencyName,
     agencySubtitle: DEFAULT_CRM_CONTROL_CONFIG.agencySubtitle,
     heroTheme: DEFAULT_CRM_CONTROL_CONFIG.heroTheme,
+    heroBloodDripEnabled: Boolean(DEFAULT_CRM_CONTROL_CONFIG.heroBloodDripEnabled),
+    heroClickRippleEnabled: Boolean(DEFAULT_CRM_CONTROL_CONFIG.heroClickRippleEnabled),
+    heroHighlightScrollEnabled: Boolean(DEFAULT_CRM_CONTROL_CONFIG.heroHighlightScrollEnabled),
     scanAnimationMode: DEFAULT_CRM_CONTROL_CONFIG.scanAnimationMode,
     heroFlagCountries: [...DEFAULT_CRM_CONTROL_CONFIG.heroFlagCountries],
     referee: { ...DEFAULT_REFEREE_PROFILE },
     aiEngine: { ...DEFAULT_CRM_CONTROL_CONFIG.aiEngine },
     compliance: { ...DEFAULT_CRM_CONTROL_CONFIG.compliance },
     offlineFormRules: DEFAULT_CRM_CONTROL_CONFIG.offlineFormRules.map((r) => ({ ...r })),
+    universityOfflineRules: (DEFAULT_CRM_CONTROL_CONFIG.universityOfflineRules || []).map((r) => ({ ...r })),
+    excludedGlobalRulesByUniversity: {},
+    enableOfflineSignaturePad: Boolean(DEFAULT_CRM_CONTROL_CONFIG.enableOfflineSignaturePad),
+    offlineFormRatings: { ...(DEFAULT_CRM_CONTROL_CONFIG.offlineFormRatings || {}) },
   };
 }
 
@@ -172,10 +180,77 @@ export function mergeControlConfig(partial: Partial<CrmControlConfig> | null | u
     }
   }
 
+  let universityOfflineRules: UniversityOfflineRuleItem[] = base.universityOfflineRules;
+  if (Array.isArray(partial.universityOfflineRules)) {
+    universityOfflineRules = partial.universityOfflineRules
+      .filter(
+        (r): r is UniversityOfflineRuleItem =>
+          Boolean(r && typeof r === 'object' && r.id && r.universityName && r.title)
+      )
+      .slice(0, 500)
+      .map((r) => ({
+        id: String(r.id).trim().slice(0, 100),
+        universityName: String(r.universityName).trim().slice(0, 160),
+        title: String(r.title).trim().slice(0, 160),
+        summary: String(r.summary || '').trim().slice(0, 800),
+        enabled: r.enabled !== false,
+        customPromptRule:
+          typeof r.customPromptRule === 'string' && r.customPromptRule.trim()
+            ? r.customPromptRule.trim().slice(0, 800)
+            : undefined,
+        isBuiltIn: Boolean(r.isBuiltIn),
+        promotedGlobalRuleId:
+          typeof r.promotedGlobalRuleId === 'string' && r.promotedGlobalRuleId.trim()
+            ? r.promotedGlobalRuleId.trim().slice(0, 100)
+            : undefined,
+      }));
+  }
+
+  const excludedGlobalRulesByUniversity: Record<string, string[]> = {};
+  if (
+    partial.excludedGlobalRulesByUniversity &&
+    typeof partial.excludedGlobalRulesByUniversity === 'object'
+  ) {
+    for (const [rawUni, rawIds] of Object.entries(partial.excludedGlobalRulesByUniversity).slice(0, 300)) {
+      const uniKey = String(rawUni || '').trim().toLowerCase().slice(0, 160);
+      if (!uniKey || !Array.isArray(rawIds)) continue;
+      const cleanIds = Array.from(
+        new Set(rawIds.map((id) => String(id || '').trim().slice(0, 100)).filter(Boolean))
+      ).slice(0, 100);
+      if (cleanIds.length > 0) {
+        excludedGlobalRulesByUniversity[uniKey] = cleanIds;
+      }
+    }
+  }
+
+  const offlineFormRatings: Record<string, number> = {};
+  if (partial.offlineFormRatings && typeof partial.offlineFormRatings === 'object') {
+    const entries = Object.entries(partial.offlineFormRatings).slice(0, 500);
+    for (const [rawKey, rawVal] of entries) {
+      const key = String(rawKey || '').trim().slice(0, 140);
+      const num = typeof rawVal === 'number' ? Math.round(rawVal) : Number(rawVal);
+      if (key && Number.isFinite(num) && num >= 1 && num <= 5) {
+        offlineFormRatings[key] = Math.min(5, Math.max(1, Math.round(num)));
+      }
+    }
+  }
+
   return {
     agencyName,
     agencySubtitle,
     heroTheme,
+    heroBloodDripEnabled:
+      typeof partial.heroBloodDripEnabled === 'boolean'
+        ? partial.heroBloodDripEnabled
+        : base.heroBloodDripEnabled,
+    heroClickRippleEnabled:
+      typeof partial.heroClickRippleEnabled === 'boolean'
+        ? partial.heroClickRippleEnabled
+        : base.heroClickRippleEnabled,
+    heroHighlightScrollEnabled:
+      typeof partial.heroHighlightScrollEnabled === 'boolean'
+        ? partial.heroHighlightScrollEnabled
+        : base.heroHighlightScrollEnabled,
     scanAnimationMode,
     heroFlagCountries:
       heroFlagCountries.length > 0 ? heroFlagCountries : base.heroFlagCountries,
@@ -183,6 +258,13 @@ export function mergeControlConfig(partial: Partial<CrmControlConfig> | null | u
     aiEngine,
     compliance,
     offlineFormRules,
+    universityOfflineRules,
+    excludedGlobalRulesByUniversity,
+    enableOfflineSignaturePad:
+      typeof partial.enableOfflineSignaturePad === 'boolean'
+        ? partial.enableOfflineSignaturePad
+        : base.enableOfflineSignaturePad,
+    offlineFormRatings,
   };
 }
 

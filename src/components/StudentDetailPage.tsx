@@ -28,11 +28,10 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { toPng } from 'html-to-image';
-import { jsPDF } from 'jspdf';
 import { useAuth } from '../lib/authContext';
 import { optimizeDocumentFile } from '../utils/imageOptimizer';
 import { buildUnifiedFatherSponsorProfile } from '../utils/dateParts';
+import { inferNativeLanguageUppercase } from '../utils/nativeLanguage';
 import {
   evaluateDocumentValidity,
   getTodayIsoDate,
@@ -88,6 +87,7 @@ interface PortfolioFormState {
   placeOfBirth: string;
   nationality: string;
   country: string;
+  nativeLanguage: string;
   currentOccupation: string;
   drugHistory: string;
   physicalStatus: string;
@@ -141,7 +141,7 @@ export function StudentDetailPage({
   } | null>(null);
   const [copiedKeyField, setCopiedKeyField] = useState<string | null>(null);
   const autoSyncedStudentRef = useRef<number | null>(null);
-  const portfolioFormRef = useRef<HTMLFormElement | null>(null);
+  const nativeLangCustomRef = useRef<boolean>(false);
 
   const [form, setForm] = useState<PortfolioFormState>({
     fullName: '',
@@ -154,6 +154,7 @@ export function StudentDetailPage({
     placeOfBirth: '',
     nationality: '',
     country: '',
+    nativeLanguage: '',
     currentOccupation: '',
     drugHistory: 'NO',
     physicalStatus: 'HEALTHY',
@@ -262,6 +263,18 @@ export function StudentDetailPage({
 
       const computedFull =
         [st.surname, st.givenName].filter(Boolean).join(' ') || st.fullName || '';
+      const inferredNative = inferNativeLanguageUppercase(
+        st.nationality,
+        st.country,
+        st.addressCountry,
+        st.placeOfBirth
+      );
+      const initialNative = (st.nativeLanguage || '').trim() || inferredNative;
+      nativeLangCustomRef.current = Boolean(
+        st.nativeLanguage?.trim() &&
+          inferredNative &&
+          st.nativeLanguage.trim().toUpperCase() !== inferredNative
+      );
 
       setForm({
         fullName: st.fullName || computedFull,
@@ -274,6 +287,7 @@ export function StudentDetailPage({
         placeOfBirth: st.placeOfBirth || '',
         nationality: st.nationality || '',
         country: st.country || '',
+        nativeLanguage: initialNative,
         currentOccupation: st.currentOccupation || '',
         drugHistory: st.drugHistory || 'NO',
         physicalStatus: st.physicalStatus || 'HEALTHY',
@@ -809,6 +823,15 @@ export function StudentDetailPage({
                 maritalStatus: student.maritalStatus,
                 nationality: student.nationality,
                 country: student.country,
+                nativeLanguage:
+                  form.nativeLanguage ||
+                  student.nativeLanguage ||
+                  inferNativeLanguageUppercase(
+                    form.nationality || student.nationality,
+                    form.country || student.country,
+                    form.addressCountry || student.addressCountry,
+                    form.placeOfBirth || student.placeOfBirth
+                  ),
                 currentOccupation: student.currentOccupation,
                 placeOfBirth: student.placeOfBirth,
                 dateOfBirth: student.dateOfBirth,
@@ -1010,10 +1033,45 @@ export function StudentDetailPage({
     val: string
   ) {
     const prevVal = form[key];
+    if (key === 'nativeLanguage') {
+      const cleaned = val.trim().toUpperCase();
+      const autoNow = inferNativeLanguageUppercase(
+        form.nationality,
+        form.country,
+        form.addressCountry,
+        form.placeOfBirth
+      );
+      nativeLangCustomRef.current = Boolean(cleaned && cleaned !== autoNow);
+    }
+
     setForm((prev) => {
       const next = { ...prev, [key]: val };
       if (key === 'surname' || key === 'givenName') {
         next.fullName = [next.surname, next.givenName].filter(Boolean).join(' ');
+      }
+      if (
+        key === 'nationality' ||
+        key === 'country' ||
+        key === 'addressCountry' ||
+        key === 'placeOfBirth'
+      ) {
+        const prevAuto = inferNativeLanguageUppercase(
+          prev.nationality,
+          prev.country,
+          prev.addressCountry,
+          prev.placeOfBirth
+        );
+        const nextAuto = inferNativeLanguageUppercase(
+          next.nationality,
+          next.country,
+          next.addressCountry,
+          next.placeOfBirth
+        );
+        const curLang = (prev.nativeLanguage || '').trim().toUpperCase();
+        if (!curLang || !nativeLangCustomRef.current || (prevAuto && curLang === prevAuto)) {
+          next.nativeLanguage = nextAuto;
+          nativeLangCustomRef.current = false;
+        }
       }
       return next;
     });
@@ -1420,6 +1478,7 @@ export function StudentDetailPage({
       ['Place of Birth', form.placeOfBirth],
       ['Nationality', form.nationality],
       ['Country', form.country],
+      ['Native Language', form.nativeLanguage],
       ['Current Occupation', form.currentOccupation],
       ['Email', form.email],
       ['Phone Number', form.phone],
@@ -1571,127 +1630,35 @@ export function StudentDetailPage({
   }
 
   async function handleDownloadPortfolioPdf() {
-    const formEl = portfolioFormRef.current;
-    if (!formEl || exportingPdf) return;
-
+    if (exportingPdf) return;
     setExportingPdf(true);
-    const restorers: Array<() => void> = [];
 
     try {
-      // Sync live React DOM values into HTML attributes so svg foreignObject clone captures exact values
-      formEl.querySelectorAll('input').forEach((inp) => {
-        if (inp.type === 'checkbox' || inp.type === 'radio') {
-          const hadAttr = inp.hasAttribute('checked');
-          if (inp.checked) inp.setAttribute('checked', 'checked');
-          else inp.removeAttribute('checked');
-          restorers.push(() => {
-            if (hadAttr) inp.setAttribute('checked', 'checked');
-            else inp.removeAttribute('checked');
-          });
-        } else {
-          const prevAttr = inp.getAttribute('value');
-          inp.setAttribute('value', inp.value);
-          restorers.push(() => {
-            if (prevAttr === null) inp.removeAttribute('value');
-            else inp.setAttribute('value', prevAttr);
-          });
-        }
+      const token = (await getFreshToken()) || idToken || '';
+      const resp = await fetch(`/api/students/${studentId}/application-form-pdf`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          ...form,
+          educationHistory,
+          familyMembers,
+          financialSupport,
+          documentValidity,
+          englishProficiency,
+          chineseStudyCertificate,
+          chineseVisa,
+        }),
       });
 
-      formEl.querySelectorAll('textarea').forEach((ta) => {
-        const prevText = ta.textContent ?? '';
-        ta.textContent = ta.value;
-        restorers.push(() => {
-          ta.textContent = prevText;
-        });
-      });
-
-      formEl.querySelectorAll('select').forEach((sel) => {
-        const prevStates = Array.from(sel.options).map((opt) => ({
-          opt,
-          had: opt.hasAttribute('selected'),
-        }));
-        Array.from(sel.options).forEach((opt) => {
-          if (opt.selected) opt.setAttribute('selected', 'selected');
-          else opt.removeAttribute('selected');
-        });
-        restorers.push(() => {
-          prevStates.forEach(({ opt, had }) => {
-            if (had) opt.setAttribute('selected', 'selected');
-            else opt.removeAttribute('selected');
-          });
-        });
-      });
-
-      const sectionEls = Array.from(formEl.children).filter(
-        (el): el is HTMLElement => el instanceof HTMLElement && el.tagName === 'SECTION'
-      );
-
-      if (sectionEls.length === 0) {
-        onNotify('No portfolio sections found to export.', 'error');
-        return;
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => null);
+        throw new Error(errBody?.error || 'Failed to generate Application Form PDF.');
       }
 
-      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-      const pageW = pdf.internal.pageSize.getWidth();
-      const pageH = pdf.internal.pageSize.getHeight();
-      const margin = 8;
-      const maxContentW = pageW - margin * 2;
-      const maxContentH = pageH - margin * 2;
-
-      const paintPageBackdrop = () => {
-        pdf.setFillColor(255, 142, 180);
-        pdf.rect(0, 0, pageW, pageH, 'F');
-      };
-
-      paintPageBackdrop();
-      let cursorY = margin;
-
-      for (const sec of sectionEls) {
-        const rect = sec.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) continue;
-
-        const captureW = Math.ceil(rect.width) + 4;
-        const captureH = Math.ceil(rect.height) + 4;
-        const captureOpts = {
-          pixelRatio: 2,
-          width: captureW,
-          height: captureH,
-          cacheBust: true,
-          filter: (node: HTMLElement | Node) => {
-            if (node instanceof HTMLElement && node.dataset.pdfIgnore === 'true') {
-              return false;
-            }
-            return true;
-          },
-        };
-
-        let dataUrl: string;
-        try {
-          dataUrl = await toPng(sec, captureOpts);
-        } catch {
-          dataUrl = await toPng(sec, { ...captureOpts, skipFonts: true });
-        }
-
-        let drawW = maxContentW;
-        let drawH = (captureH / captureW) * drawW;
-        if (drawH > maxContentH) {
-          const shrink = maxContentH / drawH;
-          drawH = maxContentH;
-          drawW = drawW * shrink;
-        }
-
-        if (cursorY > margin && cursorY + drawH > pageH - margin) {
-          pdf.addPage();
-          paintPageBackdrop();
-          cursorY = margin;
-        }
-
-        const drawX = margin + (maxContentW - drawW) / 2;
-        pdf.addImage(dataUrl, 'PNG', drawX, cursorY, drawW, drawH, undefined, 'FAST');
-        cursorY += drawH + 4;
-      }
-
+      const blob = await resp.blob();
       const safeBase = (
         form.fullName.trim() ||
         [form.surname, form.givenName].filter(Boolean).join('_') ||
@@ -1699,15 +1666,21 @@ export function StudentDetailPage({
       )
         .replace(/[^a-zA-Z0-9_-]+/g, '_')
         .replace(/^_+|_+$/g, '');
-      pdf.save(`${safeBase || `Student_${studentId}`}_Portfolio.pdf`);
-      onNotify('Portfolio PDF downloaded!', 'success');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeBase || `Student_${studentId}`}_Application_Form.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      onNotify('Auto-filled Application Form PDF downloaded!', 'success');
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : 'Failed to generate Portfolio PDF.',
+        err instanceof Error ? err.message : 'Failed to generate Application Form PDF.',
         'error'
       );
     } finally {
-      restorers.forEach((fn) => fn());
       setExportingPdf(false);
     }
   }
@@ -1783,6 +1756,7 @@ export function StudentDetailPage({
     form.placeOfBirth,
     form.nationality,
     form.country,
+    form.nativeLanguage,
     form.currentOccupation,
     form.email,
     form.phone,
@@ -1925,7 +1899,7 @@ export function StudentDetailPage({
       )}
 
       {/* Main Structured Portfolio Form */}
-      <form ref={portfolioFormRef} onSubmit={handleSaveEdits} className="space-y-6">
+      <form onSubmit={handleSaveEdits} className="space-y-6">
         {/* 1. Personal Information */}
         <section className="neu-card rounded-2xl p-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#CBD5E1]/70 pb-2.5 dark:border-white/10">
@@ -1952,7 +1926,7 @@ export function StudentDetailPage({
                 type="button"
                 disabled={exportingPdf}
                 onClick={() => void handleDownloadPortfolioPdf()}
-                title="Download exact visual replica of this portfolio as PDF"
+                title="Download auto-filled Application Form PDF from this student portfolio"
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/60 bg-[#EFE94E] px-3 py-1.5 text-xs font-bold text-[#141414] shadow-[4px_4px_10px_rgba(145,160,185,0.45)] transition hover:brightness-95 disabled:opacity-60 dark:border-white/15"
               >
                 {exportingPdf ? (
@@ -2129,6 +2103,16 @@ export function StudentDetailPage({
                 value={form.country}
                 onChange={(e) => updatePersonalField('country', e.target.value)}
                 className={fieldCls(form.country)}
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Native Language</label>
+              <input
+                type="text"
+                value={form.nativeLanguage}
+                onChange={(e) => updatePersonalField('nativeLanguage', e.target.value)}
+                placeholder="AUTO FROM COUNTRY / NATIONALITY"
+                className={fieldCls(form.nativeLanguage)}
               />
             </div>
             <div>

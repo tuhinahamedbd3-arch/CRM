@@ -254,3 +254,28 @@ export function toUtf8ContentDisposition(filename: string): string {
   const encoded = encodeURIComponent(filename);
   return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
+
+export function parseDownloadFilenameFromContentDisposition(
+  headerValue: string | null | undefined,
+  fallback: string
+): string {
+  if (!headerValue) return fallback;
+  const starMatch = headerValue.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\n]+)/i);
+  if (starMatch && starMatch[1]) {
+    try {
+      const decoded = decodeURIComponent(starMatch[1].trim().replace(/^"|"$/g, ''));
+      if (decoded) return decoded;
+    } catch {
+      // fall through to standard filename parameter
+    }
+  }
+  const plainMatch =
+    headerValue.match(/filename\s*=\s*"([^"]+)"/i) ||
+    headerValue.match(/filename\s*=\s*([^;\n]+)/i);
+  if (plainMatch && plainMatch[1]) {
+    const cleaned = plainMatch[1].trim().replace(/^"|"$/g, '');
+    if (cleaned) return cleaned;
+  }
+  return fallback;
+}
+

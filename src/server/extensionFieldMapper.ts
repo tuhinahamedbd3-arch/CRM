@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { resolveNativeLanguageInfo } from '../utils/nativeLanguage.ts';
 
 export type PortalPageIntent =
   | 'LOGIN_PAGE'
@@ -215,14 +216,8 @@ export function deriveNativeLanguage(countryOrNationality: string | null | undef
   primary: string;
   candidates: string[];
 } {
-  const raw = String(countryOrNationality || '').trim();
-  if (!raw) return { primary: 'English', candidates: ['English'] };
-  for (const [re, langs] of NATIVE_LANGUAGE_BY_COUNTRY) {
-    if (re.test(raw)) {
-      return { primary: langs[0], candidates: langs };
-    }
-  }
-  return { primary: 'English', candidates: ['English'] };
+  const res = resolveNativeLanguageInfo(countryOrNationality);
+  return { primary: res.primary, candidates: res.candidates };
 }
 
 function parseDurationDates(duration: string): { startDate: string; endDate: string } {
